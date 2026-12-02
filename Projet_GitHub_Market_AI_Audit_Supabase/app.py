@@ -163,6 +163,55 @@ def init_supabase_client() -> Optional[Any]:
         return None
 
 
+def render_bandeau_bleu(
+    dossier: Dict[str, Any],
+    bilan: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Affiche un bandeau d'en-tête bleu soigné et attractif aux couleurs d'Archétype Audit."""
+    nom = html.escape(str(dossier.get("nom_cible", "Dossier")))
+    typo = html.escape(str(dossier.get("typologie", "PME")))
+    naf = html.escape(str(dossier.get("code_naf", "")))
+    cp = html.escape(str(dossier.get("code_postal", "")))
+    montant = float(dossier.get("montant_ke", 0.0))
+
+    badge_droite = ""
+    if bilan is not None:
+        score = float(bilan["score_ajuste"])
+        ecart = float(bilan["ecart_seuil"])
+        statut = html.escape(str(bilan["statut"]))
+        badge_droite = (
+            f'<div style="background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.35); '
+            f'border-radius: 10px; padding: 10px 16px; text-align: right; min-width: 175px;">'
+            f'<div style="font-size: 22px; font-weight: 800; color: #ffffff; line-height: 1.1;">{score:.1f} / 100</div>'
+            f'<div style="font-size: 11.5px; color: #dbeafe; margin-top: 2px;">Écart seuil : <strong>{ecart:+.1f} pt</strong></div>'
+            f'<div style="font-size: 11.5px; font-weight: 700; color: #ffffff; margin-top: 4px;">Avis expert : {statut}</div>'
+            f'</div>'
+        )
+
+    bandeau_html = (
+        f'<div style="background: linear-gradient(120deg, #0f294a 0%, #1d4ed8 58%, #2563eb 100%); '
+        f'color: #ffffff; padding: 18px 22px; border-radius: 12px; margin-bottom: 16px; '
+        f'box-shadow: 0 6px 18px rgba(15, 41, 74, 0.16); display: flex; justify-content: space-between; '
+        f'align-items: center; gap: 16px; flex-wrap: wrap;">'
+        f'<div style="flex: 1; min-width: 260px;">'
+        f'<div style="font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; '
+        f'color: #bfdbfe;">{html.escape(NOM_SOLUTION)} • AVIS EXPERT (EN AMONT DU COMITÉ)</div>'
+        f'<div style="font-size: 22px; font-weight: 800; margin: 4px 0 4px 0; color: #ffffff;">'
+        f'{nom} <span style="font-size: 14px; font-weight: 500; color: #dbeafe;">({typo})</span></div>'
+        f'<div style="font-size: 12px; font-style: italic; color: #eff6ff; margin-bottom: 6px;">'
+        f'{html.escape(SIGNATURE_SOLUTION)}</div>'
+        f'<div style="font-size: 12px; color: #dbeafe;">'
+        f'Code NAF : <strong style="color:#ffffff;">{naf}</strong> • '
+        f'Code postal : <strong style="color:#ffffff;">{cp}</strong> • '
+        f'Opération : <strong style="color:#ffffff;">{montant:.0f} k€</strong> • '
+        f'Seuil positif : <strong style="color:#ffffff;">{SEUIL_POSITIF:.0f}/100</strong></div>'
+        f'</div>'
+        f'{badge_droite}'
+        f'</div>'
+    )
+    st.markdown(bandeau_html, unsafe_allow_html=True)
+
+
 def bloc_fiabilite_domaine(
     titre: str,
     sources: str,
@@ -1211,9 +1260,6 @@ def build_tbi_ru_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
     statut = html.escape(str(bilan["statut"]))
     explication_note = html.escape(str(bilan["detail_score"]["explication"]))
 
-    couleur_statut = "#15803d" if bilan["niveau"] == "success" else ("#b45309" if bilan["niveau"] == "warning" else "#b91c1c")
-    fond_statut = "#f0fdf4" if bilan["niveau"] == "success" else ("#fffbeb" if bilan["niveau"] == "warning" else "#fef2f2")
-
     conditions_html = "".join(
         f"<li><strong>{'✔' if c['validee'] else '✘'} {html.escape(c['libelle'])}</strong> — {html.escape(c['detail'])}</li>"
         for c in bilan["conditions_liste"]
@@ -1242,12 +1288,12 @@ def build_tbi_ru_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
 <style>
   @page {{ size: A4; margin: 14mm; }}
   body {{ font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 24px; background: #ffffff; font-size: 12px; line-height: 1.45; }}
-  .header {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1e3a8a; padding-bottom: 14px; margin-bottom: 18px; }}
-  .brand {{ font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #1e3a8a; }}
-  .tagline {{ font-size: 11.5px; font-style: italic; color: #334155; margin-top: 2px; }}
-  h1 {{ margin: 4px 0 6px 0; font-size: 20px; color: #0f172a; }}
-  .meta {{ color: #475569; font-size: 12px; }}
-  .badge {{ background: {fond_statut}; color: {couleur_statut}; border: 1.5px solid {couleur_statut}; border-radius: 8px; padding: 10px 14px; text-align: right; min-width: 170px; }}
+  .header {{ display: flex; justify-content: space-between; align-items: center; gap: 16px; background: linear-gradient(120deg, #0f294a 0%, #1d4ed8 58%, #2563eb 100%); color: #ffffff; border-radius: 10px; padding: 16px 20px; margin-bottom: 16px; }}
+  .brand {{ font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #bfdbfe; }}
+  .tagline {{ font-size: 11.5px; font-style: italic; color: #eff6ff; margin-top: 2px; }}
+  h1 {{ margin: 4px 0 6px 0; font-size: 20px; color: #ffffff; }}
+  .meta {{ color: #dbeafe; font-size: 12px; }}
+  .badge {{ background: rgba(255,255,255,0.16); color: #ffffff; border: 1px solid rgba(255,255,255,0.35); border-radius: 8px; padding: 10px 14px; text-align: right; min-width: 170px; }}
   .score-big {{ font-size: 24px; font-weight: 800; line-height: 1.1; }}
   .statut-txt {{ font-weight: 700; margin-top: 4px; font-size: 12px; }}
   .note-expl {{ font-size: 11px; color: #334155; background: #f1f5f9; padding: 7px 10px; border-radius: 6px; margin-bottom: 14px; }}
@@ -1264,8 +1310,8 @@ def build_tbi_ru_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
   <div class="header">
     <div>
       <div class="brand">{html.escape(NOM_SOLUTION)} • Tableau de Bord de l'Investisseur à Renseignement Unique (TBI-RU) • Avis Expert</div>
+      <h1>{nom} <span style="font-weight:400; color:#dbeafe;">({typo})</span></h1>
       <div class="tagline">{html.escape(SIGNATURE_SOLUTION)}</div>
-      <h1>{nom} <span style="font-weight:400; color:#475569;">({typo})</span></h1>
       <div class="meta">Code NAF : <strong>{naf}</strong> • Code postal : <strong>{cp}</strong> • Opération : <strong>{montant:.0f} k€</strong> • Seuil positif : <strong>{SEUIL_POSITIF:.0f}/100</strong></div>
     </div>
     <div class="badge">
@@ -1540,8 +1586,7 @@ def render_sidebar() -> str:
 
 def render_vue_questionnaire(dossier: Dict[str, Any]) -> None:
     """Affiche le questionnaire dirigeant (Q-01 à Q-10)."""
-    st.title(f"{NOM_SOLUTION} — Questionnaire Dirigeant : {dossier['nom_cible']}")
-    st.caption(SIGNATURE_SOLUTION)
+    render_bandeau_bleu(dossier)
     bloc_fiabilite_domaine(
         titre="Entretien dirigeant (Q-01 à Q-10)",
         sources="Entretien structuré avec le dirigeant ou le responsable, confronté aux repères sectoriels/territoriaux et aux pièces datées.",
@@ -1568,8 +1613,17 @@ def render_vue_questionnaire(dossier: Dict[str, Any]) -> None:
 
 def render_vue_dossiers() -> None:
     """Affiche le tableau récapitulatif des dossiers et leur position face au seuil de 65/100."""
-    st.title(f"{NOM_SOLUTION} — Portefeuille des dossiers")
-    st.caption(SIGNATURE_SOLUTION)
+    st.markdown(
+        f'<div style="background: linear-gradient(120deg, #0f294a 0%, #1d4ed8 58%, #2563eb 100%); '
+        f'color: #ffffff; padding: 18px 22px; border-radius: 12px; margin-bottom: 16px; '
+        f'box-shadow: 0 6px 18px rgba(15, 41, 74, 0.16);">'
+        f'<div style="font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #bfdbfe;">'
+        f'{html.escape(NOM_SOLUTION)} • PORTEFEUILLE DES DOSSIERS</div>'
+        f'<div style="font-size: 22px; font-weight: 800; margin: 4px 0;">Portefeuille des dossiers d\'audit</div>'
+        f'<div style="font-size: 12px; font-style: italic; color: #eff6ff;">{html.escape(SIGNATURE_SOLUTION)}</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
     bloc_fiabilite_domaine(
         titre="Portefeuille et seuil de référence (65 / 100)",
         sources="Données de base des dossiers (typologie, code NAF, montant), réglages d'audit et évaluations enregistrées.",
@@ -1601,11 +1655,10 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
     suggestions = suggerer_pourcentages_initiaux(dossier)
     obs = observations_bases_souveraines(dossier)
     pieces = normaliser_pieces_dossier(dossier)
+    bilan_en_tete = evaluer_dossier_complet(dossier)
 
-    st.title(f"{NOM_SOLUTION} — {dossier['nom_cible']} ({typo})")
+    render_bandeau_bleu(dossier, bilan_en_tete)
     st.caption(
-        f"*{SIGNATURE_SOLUTION}* • Code postal : {dossier['code_postal']} • Code NAF : {dossier['code_naf']} • "
-        f"Opération : {dossier['montant_ke']:.0f} k€ • "
         f"Suggestions auto : décote CA {suggestions['decote_ca_suggeree']:.0f} %, stress IA {suggestions['stress_ia_suggere']:.0f} %"
     )
 
