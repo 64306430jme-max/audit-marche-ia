@@ -1,5 +1,4 @@
 import io
-import json
 import os
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
@@ -101,8 +100,80 @@ def repere_pedagogique(titre: str, objectif: str, mesure: str, vigilance: str, e
         st.markdown(f"**Ce qu'il faut surveiller :** {vigilance}")
 
 
+def suggerer_pourcentages_initiaux(dossier: Dict[str, Any]) -> Dict[str, float]:
+    """Calcule une suggestion initiale de décote CA (%) et d'exposition IA (%) selon base + questionnaire."""
+    typo = str(dossier.get("typologie", "PME")).upper().strip()
+    naf = str(dossier.get("code_naf", "")).upper().strip()
+    entretiens: Dict[str, str] = dossier.get("entretiens") or {}
+    texte_q = " ".join(str(v) for v in entretiens.values()).lower()
+
+    decote_suggeree = 10.0 if typo == "PME" else 8.0
+    ia_suggere = 10.0
+
+    # Repères sectoriels simples sur les 2 premiers chiffres du code NAF
+    prefix_naf = "".join(ch for ch in naf if ch.isdigit())[:2]
+    if prefix_naf in {"58", "62", "63", "70", "72", "73", "85"}:
+        ia_suggere += 8.0
+    elif prefix_naf in {"45", "46", "47", "55", "56", "86", "87", "88"}:
+        ia_suggere += 2.0
+        decote_suggeree += 2.0
+
+    # Modulation selon les réponses du questionnaire
+    mots_risque_ca = ["retard", "incertain", "dépendance", "concentration", "perte", "baisse", "attente"]
+    mots_securite_ca = ["signé", "ferme", "récurrent", "contrat", "acompte", "garanti"]
+    if any(m in texte_q for m in mots_risque_ca):
+        decote_suggeree += 5.0
+    if any(m in texte_q for m in mots_securite_ca):
+        decote_suggeree -= 2.0
+
+    mots_risque_ia = ["automatis", "ia", "intelligence artificielle", "concurrence", "obsolesc", "copier"]
+    mots_maitrise_ia = ["terrain", "humain", "présentiel", "sur-mesure", "propriétaire"]
+    if any(m in texte_q for m in mots_risque_ia):
+        ia_suggere += 4.0
+    if any(m in texte_q for m in mots_maitrise_ia):
+        ia_suggere -= 2.0
+
+    if not bool(dossier.get("preuves_validees", True)):
+        decote_suggeree += 5.0
+    if typo == "ESS" and bool(dossier.get("falaise_budgetaire_active", False)):
+        decote_suggeree += 5.0
+
+    return {
+        "decote_ca_suggeree": round(max(0.0, min(40.0, decote_suggeree)), 1),
+        "stress_ia_suggere": round(max(0.0, min(40.0, ia_suggere)), 1),
+    }
+
+
+def texte_par_defaut_curseur(
+    nom_curseur: str,
+    valeur_actuelle: float,
+    valeur_suggeree: float,
+    dossier: Dict[str, Any],
+) -> str:
+    """Propose un texte explicatif initial modifiable par l'auditeur."""
+    ecart = round(valeur_actuelle - valeur_suggeree, 1)
+    naf = dossier.get("code_naf", "N/A")
+    typo = dossier.get("typologie", "PME")
+    if abs(ecart) < 0.05:
+        nuance = (
+            f"Retenu à {valeur_actuelle:.0f} %, en ligne avec la suggestion initiale ({valeur_suggeree:.0f} %) "
+            f"issue du profil {typo} (NAF {naf}) et des éléments du questionnaire."
+        )
+    elif ecart > 0:
+        nuance = (
+            f"Porté à {valeur_actuelle:.0f} % (+{ecart:.0f} pt par rapport à la suggestion initiale de "
+            f"{valeur_suggeree:.0f} %) pour refléter une prudence accrue sur {nom_curseur}."
+        )
+    else:
+        nuance = (
+            f"Modéré à {valeur_actuelle:.0f} % ({ecart:.0f} pt par rapport à la suggestion initiale de "
+            f"{valeur_suggeree:.0f} %) au vu des éléments rassurants constatés sur {nom_curseur}."
+        )
+    return nuance
+
+
 def default_dossiers() -> List[Dict[str, Any]]:
-    """Fournit deux dossiers exemples complets pour visualiser immédiatement le rendu."""
+    """Fournit deux dossiers exemples complets pour tester immédiatement."""
     return [
         {
             "id": "demo-pme-01",
@@ -114,6 +185,9 @@ def default_dossiers() -> List[Dict[str, Any]]:
             "score_brut": 76.0,
             "decote_ca_pct": 12.0,
             "stress_ia_pct": 10.0,
+            "justif_decote_ca": "Décote prudente de 12 % retenue malgré un bon carnet de commandes initial, afin de tester la sensibilité du plan d'activité.",
+            "justif_stress_ia": "Exposition IA modérée à 10 % : l'IA aide à la rédaction technique mais l'ingénierie terrain reste centrale.",
+            "falaise_budgetaire_active": False,
             "nb_alertes_bloquantes": 0,
             "nb_points_mineurs": 1,
             "preuves_validees": True,
@@ -147,6 +221,8 @@ def default_dossiers() -> List[Dict[str, Any]]:
             "score_brut": 68.0,
             "decote_ca_pct": 8.0,
             "stress_ia_pct": 6.0,
+            "justif_decote_ca": "Décote de 8 % sur l'activité propre, complétée par la vigilance sur l'échéance de convention.",
+            "justif_stress_ia": "Exposition IA limitée à 6 % sur une activité logistique et d'accompagnement local.",
             "falaise_budgetaire_active": True,
             "nb_alertes_bloquantes": 1,
             "nb_points_mineurs": 1,
@@ -201,6 +277,9 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
     stress_ia_pct = float(dossier.get("stress_ia_pct", 0.0))
     decote_ca_pct = float(dossier.get("decote_ca_pct", 0.0))
     falaise_ess = bool(dossier.get("falaise_budgetaire_active", False))
+
+    justif_decote = str(dossier.get("justif_decote_ca", "")).strip()
+    justif_ia = str(dossier.get("justif_stress_ia", "")).strip()
 
     if typologie == "ESS":
         condition_typologie_ok = not falaise_ess
@@ -293,7 +372,10 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
             zones_risques.append({
                 "zone": "Marché, concurrence & hypothèses PME",
                 "gravite": "Élevé",
-                "constat": f"Décote d'activité prudente de {decote_ca_pct:.0f} % reflétant une sensibilité commerciale ou concurrentielle.",
+                "constat": (
+                    f"Décote d'activité de {decote_ca_pct:.0f} % reflétant une sensibilité commerciale ou concurrentielle."
+                    + (f" ({justif_decote})" if justif_decote else "")
+                ),
             })
             recommandations.append({
                 "type": "Condition préalable PME",
@@ -306,7 +388,10 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         zones_risques.append({
             "zone": "Exposition & impact IA",
             "gravite": "Élevé",
-            "constat": f"Niveau de stress IA de {stress_ia_pct:.0f} % impactant l'offre, les tarifs ou les processus.",
+            "constat": (
+                f"Niveau de stress IA de {stress_ia_pct:.0f} % impactant l'offre, les tarifs ou les processus."
+                + (f" ({justif_ia})" if justif_ia else "")
+            ),
         })
         recommandations.append({
             "type": "Plan d'adaptation IA",
@@ -363,11 +448,20 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         for rec in recommandations
     )
 
+    detail_curseurs = (
+        f"Décote d'activité retenue : {decote_ca_pct:.0f} %"
+        + (f" ({justif_decote})" if justif_decote else "")
+        + f" ; Exposition IA retenue : {stress_ia_pct:.0f} %"
+        + (f" ({justif_ia})" if justif_ia else "")
+        + "."
+    )
+
     resume_marche = str(dossier.get("resume_marche_ia", "")).strip() or (
-        f"L'analyse {typologie} intègre une décote d'activité de {decote_ca_pct:.0f} % et un stress IA de {stress_ia_pct:.0f} %."
+        f"L'analyse {typologie} intègre les réglages suivants : {detail_curseurs}"
     )
     resume_preuves = str(dossier.get("resume_preuves_entretien", "")).strip() or (
-        f"Pièce de référence datée du {dossier.get('preuve_date', 'N/A')} : {dossier.get('preuve_description', 'Non renseignée')}."
+        f"Pièce de référence datée du {dossier.get('preuve_date', 'N/A')} : {dossier.get('preuve_description', 'Non renseignée')}. "
+        f"{detail_curseurs}"
     )
     condition_suite = str(dossier.get("condition_suite", "")).strip() or (
         "Conduire les actions recommandées et vérifier leur exécution lors du prochain point d'étape."
@@ -379,7 +473,7 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         f"soit {ecart_seuil:+.1f} point par rapport au seuil positif de {SEUIL_POSITIF:.0f}/100. "
         f"Le statut retenu est « {statut} ».\n\n"
         f"2. Lecture du marché, du territoire et de l'exposition IA\n"
-        f"{resume_marche}\n\n"
+        f"{resume_marche} {detail_curseurs}\n\n"
         f"3. Preuves, entretien et zones de risques\n"
         f"{resume_preuves} Sur le plan des risques, l'analyse met en évidence : {risques_prose}.\n\n"
         f"4. Recommandations, conséquences en cas de non-suivi et suite\n"
@@ -413,12 +507,14 @@ def load_dossiers_from_supabase(client: Any) -> Optional[List[Dict[str, Any]]]:
                 "id": str(r.get("id", f"sb-{len(dossiers)+1}")),
                 "nom_cible": r.get("nom_cible") or r.get("title") or "Dossier Supabase",
                 "typologie": (r.get("typologie") or "PME").upper(),
-                "code_postal": str(r.get("code_postal") or "75001"),
+                "code_postal": str(r.get("code_postal") or "35000"),
                 "code_naf": str(r.get("code_naf") or "62.02A"),
                 "montant_ke": float(r.get("montant_ke") or 500.0),
                 "score_brut": float(r.get("score_brut") or 70.0),
                 "decote_ca_pct": float(r.get("decote_ca_pct") or 10.0),
                 "stress_ia_pct": float(r.get("stress_ia_pct") or 10.0),
+                "justif_decote_ca": str(r.get("justif_decote_ca") or ""),
+                "justif_stress_ia": str(r.get("justif_stress_ia") or ""),
                 "falaise_budgetaire_active": bool(r.get("falaise_budgetaire_active", False)),
                 "nb_alertes_bloquantes": int(r.get("nb_alertes_bloquantes") or 0),
                 "nb_points_mineurs": int(r.get("nb_points_mineurs") or 0),
@@ -450,6 +546,8 @@ def save_dossier_to_supabase(client: Any, dossier: Dict[str, Any], bilan: Dict[s
         "statut_evaluation": bilan["statut"],
         "decote_ca_pct": dossier["decote_ca_pct"],
         "stress_ia_pct": dossier["stress_ia_pct"],
+        "justif_decote_ca": dossier.get("justif_decote_ca", ""),
+        "justif_stress_ia": dossier.get("justif_stress_ia", ""),
         "falaise_budgetaire_active": bool(dossier.get("falaise_budgetaire_active", False)),
         "nb_alertes_bloquantes": dossier["nb_alertes_bloquantes"],
         "nb_points_mineurs": dossier["nb_points_mineurs"],
@@ -476,6 +574,10 @@ def build_excel_export(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> bytes:
         "Seuil positif (/100)": SEUIL_POSITIF,
         "Écart au seuil": bilan["ecart_seuil"],
         "Statut": bilan["statut"],
+        "Décote CA (%)": dossier["decote_ca_pct"],
+        "Justification décote CA": dossier.get("justif_decote_ca", ""),
+        "Stress IA (%)": dossier["stress_ia_pct"],
+        "Justification stress IA": dossier.get("justif_stress_ia", ""),
         "Alertes bloquantes": dossier["nb_alertes_bloquantes"],
         "Points mineurs": dossier["nb_points_mineurs"],
     }])
@@ -551,7 +653,7 @@ def render_sidebar() -> str:
             submitted = st.form_submit_button("Créer le dossier")
             if submitted and nom.strip():
                 new_id = f"dossier-{len(dossiers) + 1}-{int(datetime.utcnow().timestamp())}"
-                new_d = {
+                temp_d = {
                     "id": new_id,
                     "nom_cible": nom.strip(),
                     "typologie": typo,
@@ -559,20 +661,29 @@ def render_sidebar() -> str:
                     "code_naf": naf.strip() or "62.02A",
                     "montant_ke": float(montant),
                     "score_brut": 72.0,
-                    "decote_ca_pct": 10.0,
-                    "stress_ia_pct": 8.0,
+                    "preuves_validees": True,
                     "falaise_budgetaire_active": False,
+                    "entretiens": {},
+                }
+                sug = suggerer_pourcentages_initiaux(temp_d)
+                temp_d["decote_ca_pct"] = sug["decote_ca_suggeree"]
+                temp_d["stress_ia_pct"] = sug["stress_ia_suggere"]
+                temp_d["justif_decote_ca"] = texte_par_defaut_curseur(
+                    "la décote d'activité", temp_d["decote_ca_pct"], sug["decote_ca_suggeree"], temp_d
+                )
+                temp_d["justif_stress_ia"] = texte_par_defaut_curseur(
+                    "l'exposition IA", temp_d["stress_ia_pct"], sug["stress_ia_suggere"], temp_d
+                )
+                temp_d.update({
                     "nb_alertes_bloquantes": 0,
                     "nb_points_mineurs": 1,
-                    "preuves_validees": True,
                     "preuve_date": str(date.today()),
                     "preuve_description": "Première pièce enregistrée lors de la création du dossier.",
                     "resume_marche_ia": "",
                     "resume_preuves_entretien": "",
                     "condition_suite": "",
-                    "entretiens": {},
-                }
-                st.session_state.dossiers.append(new_d)
+                })
+                st.session_state.dossiers.append(temp_d)
                 st.session_state.active_dossier_id = new_id
                 st.rerun()
 
@@ -584,9 +695,9 @@ def render_vue_questionnaire(dossier: Dict[str, Any]) -> None:
     st.title(f"Questionnaire Dirigeant — {dossier['nom_cible']}")
     repere_pedagogique(
         titre="Entretien dirigeant (Q-01 à Q-10)",
-        objectif="Recueillir les éléments déclaratifs du dirigeant ou responsable pour les confronter aux preuves datées.",
-        mesure="La cohérence entre les réponses recueillies et les pièces justificatives (devis, contrats, budgets, conventions).",
-        vigilance="Une réponse optimiste sans pièce datée ne suffit pas à valider le socle probant.",
+        objectif="Recueillir les éléments déclaratifs du dirigeant ou responsable pour alimenter l'analyse et la confronter aux preuves datées.",
+        mesure="Les réponses clés par thème, qui aident à calibrer les suggestions de pourcentage et à vérifier la cohérence globale.",
+        vigilance="Une déclaration reste à corroborer par des pièces datées ; vous pouvez moduler librement chaque pourcentage et chaque texte.",
         expanded=True,
     )
 
@@ -623,99 +734,139 @@ def render_vue_dossiers() -> None:
         rows.append({
             "Dossier": d["nom_cible"],
             "Typologie": d["typologie"],
-            "Montant (k€)": d["montant_ke"],
+            "Code NAF": d["code_naf"],
             "Score ajusté (/100)": bilan["score_ajuste"],
             "Seuil positif": SEUIL_POSITIF,
             "Écart vs 65": bilan["ecart_seuil"],
             "Statut": bilan["statut"],
-            "Alertes bloquantes": d["nb_alertes_bloquantes"],
+            "Décote CA (%)": d["decote_ca_pct"],
+            "Stress IA (%)": d["stress_ia_pct"],
         })
     st.dataframe(pd.DataFrame(rows), use_container_width=True)
 
 
 def render_vue_audit(dossier: Dict[str, Any]) -> None:
-    """Affiche les 5 onglets d'audit PME / ESS avec pédagogie, conditionnalité, risques, recos et note rédigée."""
+    """Affiche les 5 onglets d'audit PME / ESS avec suggestion auto, modulation libre et texte éditable."""
     typo = dossier["typologie"]
+    suggestions = suggerer_pourcentages_initiaux(dossier)
+
     st.title(f"Audit Marché & IA — {dossier['nom_cible']} ({typo})")
-    st.caption(f"Code postal : {dossier['code_postal']} • Code NAF : {dossier['code_naf']} • Opération : {dossier['montant_ke']:.0f} k€")
+    st.caption(
+        f"Code postal : {dossier['code_postal']} • Code NAF : {dossier['code_naf']} • "
+        f"Opération : {dossier['montant_ke']:.0f} k€ • "
+        f"Suggestions auto : décote CA {suggestions['decote_ca_suggeree']:.0f} %, stress IA {suggestions['stress_ia_suggere']:.0f} %"
+    )
 
     tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "1. Marché / Territoire",
-        "2. Preuves & Modèle",
-        "3. Exposition IA / Falaise",
+        "2. Preuves & Décote CA",
+        "3. Exposition IA & Falaise",
         "4. Alertes & Arbitrage",
         "5. Synthèse, Risques & Note",
     ])
 
     with tab1:
         repere_pedagogique(
-            titre="Marché ou territoire",
-            objectif=(
-                "Cadrer la dynamique concurrentielle et commerciale (PME) ou l'ancrage local et le bassin d'emploi (ESS)."
-            ),
-            mesure="Le score brut de départ et le contexte de marché ou de territoire.",
-            vigilance="Distinguer le potentiel théorique d'un secteur et la capacité réelle de la structure à en capter la valeur.",
+            titre="Données de base, marché ou territoire",
+            objectif="Affiner l'identité du dossier (typologie, code NAF, zone) et poser le score brut initial.",
+            mesure="Le score brut de départ et les repères sectoriels associés au code NAF.",
+            vigilance="Vous pouvez modifier le code NAF ou la typologie à tout moment, puis moduler les curseurs dans les onglets suivants.",
             expanded=True,
         )
-        dossier["score_brut"] = st.slider(
-            "Score brut initial (/100)",
-            min_value=0.0,
-            max_value=100.0,
-            value=float(dossier.get("score_brut", 70.0)),
-            step=1.0,
-        )
+        c_a, c_b = st.columns(2)
+        with c_a:
+            dossier["typologie"] = st.selectbox(
+                "Typologie de structure",
+                options=["PME", "ESS"],
+                index=0 if typo == "PME" else 1,
+            )
+            dossier["code_naf"] = st.text_input("Code NAF", value=str(dossier.get("code_naf", "62.02A")))
+        with c_b:
+            dossier["score_brut"] = st.slider(
+                "Score brut initial (/100)",
+                min_value=0.0,
+                max_value=100.0,
+                value=float(dossier.get("score_brut", 70.0)),
+                step=1.0,
+            )
         dossier["resume_marche_ia"] = st.text_area(
-            "Analyse rédigée du marché, du territoire et de l'exposition IA",
+            "Analyse rédigée du marché, du territoire et de l'exposition IA (modifiable librement)",
             value=str(dossier.get("resume_marche_ia", "")),
-            height=130,
+            height=120,
         )
 
     with tab2:
         repere_pedagogique(
-            titre="Preuves datées & modèle économique",
-            objectif="Vérifier que les chiffres clés reposent sur des pièces datées et une décote prudente.",
-            mesure="La validation du socle probant, la date de pièce et la décote d'activité appliquée.",
-            vigilance="L'absence de preuve datée ou un écart avec l'entretien empêche un statut pleinement positif.",
+            titre="Preuves datées & décote d'activité (%)",
+            objectif="Partir d'une décote suggérée automatiquement puis la moduler ou la modérer librement avec explication.",
+            mesure="La validation des preuves datées et le pourcentage de décote d'activité retenu.",
+            vigilance="Vous gardez la main sur le curseur et sur le texte explicatif juste en dessous.",
             expanded=True,
         )
         dossier["preuves_validees"] = st.checkbox(
             "Socle de preuves datées et cohérence avec l'entretien validés",
             value=bool(dossier.get("preuves_validees", True)),
         )
-        dossier["preuve_date"] = st.text_input("Date de la pièce probante principale", value=str(dossier.get("preuve_date", date.today())))
-        dossier["preuve_description"] = st.text_input(
-            "Description de la pièce probante",
-            value=str(dossier.get("preuve_description", "")),
-        )
+        col_p1, col_p2 = st.columns(2)
+        with col_p1:
+            dossier["preuve_date"] = st.text_input("Date de la pièce probante", value=str(dossier.get("preuve_date", date.today())))
+        with col_p2:
+            dossier["preuve_description"] = st.text_input("Intitulé de la pièce probante", value=str(dossier.get("preuve_description", "")))
+
+        sug_decote = suggestions["decote_ca_suggeree"]
+        if st.button(f"Replacer le curseur sur la suggestion auto ({sug_decote:.0f} %)", key="reset_decote"):
+            dossier["decote_ca_pct"] = sug_decote
+            dossier["justif_decote_ca"] = texte_par_defaut_curseur("la décote d'activité", sug_decote, sug_decote, dossier)
+            st.rerun()
+
         dossier["decote_ca_pct"] = st.slider(
-            "Décote prudente d'activité / chiffre d'affaires (%)",
+            f"Décote prudente d'activité / CA (%) — suggestion auto : {sug_decote:.0f} %",
             min_value=0.0,
             max_value=50.0,
-            value=float(dossier.get("decote_ca_pct", 10.0)),
+            value=float(dossier.get("decote_ca_pct", sug_decote)),
             step=1.0,
         )
-        dossier["resume_preuves_entretien"] = st.text_area(
-            "Synthèse rédigée sur les preuves et l'entretien dirigeant",
-            value=str(dossier.get("resume_preuves_entretien", "")),
-            height=110,
+        if not dossier.get("justif_decote_ca"):
+            dossier["justif_decote_ca"] = texte_par_defaut_curseur(
+                "la décote d'activité", float(dossier["decote_ca_pct"]), sug_decote, dossier
+            )
+        dossier["justif_decote_ca"] = st.text_area(
+            "Explication / justification de la décote d'activité (%) (modifiable à votre guise)",
+            value=str(dossier.get("justif_decote_ca", "")),
+            height=90,
         )
 
     with tab3:
         repere_pedagogique(
-            titre="Exposition IA & soutenabilité / falaise budgétaire",
-            objectif="Évaluer l'impact de l'IA sur l'offre et les marges, ainsi que la soutenabilité des financements ESS.",
-            mesure="Le niveau de stress IA (%) et, pour l'ESS, la présence d'une falaise budgétaire non couverte.",
-            vigilance="Une falaise budgétaire ESS non couverte ou un stress IA élevé fragilise directement l'avis.",
+            titre="Exposition IA (%) & soutenabilité / falaise budgétaire",
+            objectif="Partir d'une estimation IA liée au secteur/questionnaire et moduler librement le curseur et son explication.",
+            mesure="Le niveau de stress / exposition IA (%) et, pour l'ESS, la présence d'une falaise budgétaire non couverte.",
+            vigilance="Vous pouvez modérer ou majorer le pourcentage et réécrire librement le commentaire associé.",
             expanded=True,
         )
+        sug_ia = suggestions["stress_ia_suggere"]
+        if st.button(f"Replacer le curseur IA sur la suggestion auto ({sug_ia:.0f} %)", key="reset_ia"):
+            dossier["stress_ia_pct"] = sug_ia
+            dossier["justif_stress_ia"] = texte_par_defaut_curseur("l'exposition IA", sug_ia, sug_ia, dossier)
+            st.rerun()
+
         dossier["stress_ia_pct"] = st.slider(
-            "Niveau de stress / exposition IA (%)",
+            f"Niveau de stress / exposition IA (%) — suggestion auto : {sug_ia:.0f} %",
             min_value=0.0,
             max_value=50.0,
-            value=float(dossier.get("stress_ia_pct", 10.0)),
+            value=float(dossier.get("stress_ia_pct", sug_ia)),
             step=1.0,
         )
-        if typo == "ESS":
+        if not dossier.get("justif_stress_ia"):
+            dossier["justif_stress_ia"] = texte_par_defaut_curseur(
+                "l'exposition IA", float(dossier["stress_ia_pct"]), sug_ia, dossier
+            )
+        dossier["justif_stress_ia"] = st.text_area(
+            "Explication / justification de l'exposition IA (%) (modifiable à votre guise)",
+            value=str(dossier.get("justif_stress_ia", "")),
+            height=90,
+        )
+        if dossier["typologie"] == "ESS":
             dossier["falaise_budgetaire_active"] = st.checkbox(
                 "Falaise budgétaire / dépendance à un financement non sécurisé à court terme",
                 value=bool(dossier.get("falaise_budgetaire_active", False)),
@@ -723,10 +874,10 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
 
     with tab4:
         repere_pedagogique(
-            titre="Alertes et points de vigilance",
-            objectif="Isoler les alertes bloquantes et les points mineurs afin qu'ils ne soient pas noyés dans le score.",
-            mesure="Le nombre d'alertes bloquantes et le nombre de points mineurs à encadrer.",
-            vigilance="Toute alerte bloquante interdit le statut « Positif » même si le score dépasse 65/100.",
+            titre="Alertes, points mineurs et suite",
+            objectif="Isoler les alertes bloquantes ou points secondaires afin qu'ils pèsent sur la conditionnalité du score à 65/100.",
+            mesure="Le nombre d'alertes bloquantes, le nombre de points mineurs et les conditions de suivi.",
+            vigilance="Toute alerte bloquante empêche un statut « Positif » même avec un score égal ou supérieur à 65/100.",
             expanded=True,
         )
         dossier["nb_alertes_bloquantes"] = st.number_input(
@@ -744,18 +895,18 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             step=1,
         )
         dossier["condition_suite"] = st.text_area(
-            "Conditions ou prochaines étapes à suivre",
+            "Conditions ou prochaines étapes à suivre (modifiable librement)",
             value=str(dossier.get("condition_suite", "")),
-            height=100,
+            height=95,
         )
 
     with tab5:
         bilan = evaluer_dossier_complet(dossier)
         repere_pedagogique(
             titre="Décision face au seuil positif (65/100), risques, recommandations et note",
-            objectif="Présenter une décision claire, argumentée en prose et reliée aux conséquences en cas de non-suivi.",
-            mesure="Le score ajusté face au seuil de 65/100, les 4 conditions cumulatives, les zones de risques et les recommandations.",
-            vigilance="Relire la note rédigée et vérifier les conséquences à court terme et en comité avant export.",
+            objectif="Présenter la position face au seuil de 65/100, les zones de risques, les recommandations et les conséquences en cas de non-suivi.",
+            mesure="Le score ajusté, les 4 conditions cumulatives, les risques, les recommandations et la note rédigée.",
+            vigilance="Vérifiez le texte de la note avant export : vous pouvez le modifier directement dans l'encadré ci-dessous.",
             expanded=False,
         )
 
@@ -769,7 +920,7 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             st.metric("Alertes bloquantes", str(dossier["nb_alertes_bloquantes"]))
 
         banniere = (
-            f"**{dossier['nom_cible']} ({typo}) — Statut : {bilan['statut']}** "
+            f"**{dossier['nom_cible']} ({dossier['typologie']}) — Statut : {bilan['statut']}** "
             f"({bilan['score_ajuste']:.1f}/100, écart de {bilan['ecart_seuil']:+.1f} pt au seuil de {SEUIL_POSITIF:.0f}/100)."
         )
         if bilan["niveau"] == "success":
@@ -803,9 +954,9 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
         st.divider()
         st.subheader("Note de synthèse (compte-rendu rédigé)")
         note_editee = st.text_area(
-            "Compte-rendu narratif (modifiable avant téléchargement)",
+            "Compte-rendu narratif (modifiable librement avant export)",
             value=bilan["note_synthese"],
-            height=260,
+            height=270,
         )
         bilan_export = dict(bilan)
         bilan_export["note_synthese"] = note_editee
