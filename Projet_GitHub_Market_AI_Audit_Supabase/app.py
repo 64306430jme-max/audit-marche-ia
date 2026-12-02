@@ -20,6 +20,12 @@ except ImportError:  # pragma: no cover
     go = None  # type: ignore
 
 
+NOM_SOLUTION = "Archétype Audit"
+SIGNATURE_SOLUTION = "Confronter le déclaratif au réel. Éclairer l'avis expert."
+MENTION_IDENTITE = (
+    "Archétype Audit — Poste d'instruction, de pondération probatoire et d'avis expert "
+    "(PME & ESS) • En amont du comité."
+)
 SEUIL_POSITIF = 65.0
 
 QUESTIONS_ENTRETIEN: List[Dict[str, str]] = [
@@ -1028,7 +1034,8 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
     suite_txt = str(dossier.get("condition_suite") or "").strip() or "Assurer le suivi des engagements lors du prochain point d'étape."
 
     avis_genere = (
-        f"AVIS EXPERT (EN AMONT DU COMITÉ) — {nom_cible} ({typologie})\n"
+        f"{NOM_SOLUTION} — AVIS EXPERT (EN AMONT DU COMITÉ) — {nom_cible} ({typologie})\n"
+        f"{SIGNATURE_SOLUTION}\n"
         f"Note pondérée et orientation d'avis expert (seuil positif : {SEUIL_POSITIF:.0f}/100) : "
         f"Note pondérée de {score_ajuste:.1f}/100 ({ecart_seuil:+.1f} pt vs le seuil de {SEUIL_POSITIF:.0f}/100), "
         f"orientation « {statut} ».\n"
@@ -1039,7 +1046,8 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         f"Points faibles : {faibles_txt}\n\n"
         f"Red Flags : {red_flags_txt}\n\n"
         f"Recommandations et conséquences si non suivies :\n{recommandations_texte}\n\n"
-        f"Suite : {suite_txt}"
+        f"Suite : {suite_txt}\n\n"
+        f"{MENTION_IDENTITE}"
     )
 
     avis_redige = str(dossier.get("avis_editable") or "").strip() or avis_genere
@@ -1230,12 +1238,13 @@ def build_tbi_ru_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<title>TBI-RU Avis Expert Marché &amp; IA — {nom}</title>
+<title>TBI-RU {html.escape(NOM_SOLUTION)} — {nom}</title>
 <style>
   @page {{ size: A4; margin: 14mm; }}
   body {{ font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 24px; background: #ffffff; font-size: 12px; line-height: 1.45; }}
   .header {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1e3a8a; padding-bottom: 14px; margin-bottom: 18px; }}
   .brand {{ font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #1e3a8a; }}
+  .tagline {{ font-size: 11.5px; font-style: italic; color: #334155; margin-top: 2px; }}
   h1 {{ margin: 4px 0 6px 0; font-size: 20px; color: #0f172a; }}
   .meta {{ color: #475569; font-size: 12px; }}
   .badge {{ background: {fond_statut}; color: {couleur_statut}; border: 1.5px solid {couleur_statut}; border-radius: 8px; padding: 10px 14px; text-align: right; min-width: 170px; }}
@@ -1254,7 +1263,8 @@ def build_tbi_ru_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
 <body>
   <div class="header">
     <div>
-      <div class="brand">Tableau de Bord de l'Investisseur à Renseignement Unique (TBI-RU) • Avis Expert (Amont Comité)</div>
+      <div class="brand">{html.escape(NOM_SOLUTION)} • Tableau de Bord de l'Investisseur à Renseignement Unique (TBI-RU) • Avis Expert</div>
+      <div class="tagline">{html.escape(SIGNATURE_SOLUTION)}</div>
       <h1>{nom} <span style="font-weight:400; color:#475569;">({typo})</span></h1>
       <div class="meta">Code NAF : <strong>{naf}</strong> • Code postal : <strong>{cp}</strong> • Opération : <strong>{montant:.0f} k€</strong> • Seuil positif : <strong>{SEUIL_POSITIF:.0f}/100</strong></div>
     </div>
@@ -1297,7 +1307,7 @@ def build_tbi_ru_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
   </div>
 
   <div class="footer">
-    <span>Document généré le {date.today().isoformat()}</span>
+    <span>{html.escape(MENTION_IDENTITE)} • Généré le {date.today().isoformat()}</span>
     <span>Astuce : ouvrir le fichier HTML et faire Imprimer → Enregistrer au format PDF pour un rendu A4.</span>
   </div>
 </body>
@@ -1389,6 +1399,7 @@ def build_excel_export(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> bytes:
     """Génère un classeur Excel (.xlsx) contenant la synthèse, le diagnostic, les recommandations et l'avis expert."""
     output = io.BytesIO()
     df_synthese = pd.DataFrame([{
+        "Solution": NOM_SOLUTION,
         "Dossier": dossier["nom_cible"],
         "Typologie": dossier["typologie"],
         "Note pondérée (/100)": bilan["score_ajuste"],
@@ -1438,9 +1449,10 @@ def get_active_dossier() -> Dict[str, Any]:
 
 
 def render_sidebar() -> str:
-    """Affiche la barre latérale avec l'état Supabase, le sélecteur de dossier et la navigation."""
+    """Affiche la barre latérale avec l'identité Archétype Audit, Supabase et la navigation."""
     sb = init_supabase_client()
-    st.sidebar.title("Market & AI Audit")
+    st.sidebar.title(NOM_SOLUTION)
+    st.sidebar.caption(SIGNATURE_SOLUTION)
 
     if sb is not None:
         st.sidebar.success("Connecté à Supabase Cloud")
@@ -1521,12 +1533,15 @@ def render_sidebar() -> str:
                 st.session_state.active_dossier_id = new_id
                 st.rerun()
 
+    st.sidebar.divider()
+    st.sidebar.caption(MENTION_IDENTITE)
     return vue
 
 
 def render_vue_questionnaire(dossier: Dict[str, Any]) -> None:
     """Affiche le questionnaire dirigeant (Q-01 à Q-10)."""
-    st.title(f"Questionnaire Dirigeant — {dossier['nom_cible']}")
+    st.title(f"{NOM_SOLUTION} — Questionnaire Dirigeant : {dossier['nom_cible']}")
+    st.caption(SIGNATURE_SOLUTION)
     bloc_fiabilite_domaine(
         titre="Entretien dirigeant (Q-01 à Q-10)",
         sources="Entretien structuré avec le dirigeant ou le responsable, confronté aux repères sectoriels/territoriaux et aux pièces datées.",
@@ -1553,7 +1568,8 @@ def render_vue_questionnaire(dossier: Dict[str, Any]) -> None:
 
 def render_vue_dossiers() -> None:
     """Affiche le tableau récapitulatif des dossiers et leur position face au seuil de 65/100."""
-    st.title("Portefeuille des dossiers d'audit")
+    st.title(f"{NOM_SOLUTION} — Portefeuille des dossiers")
+    st.caption(SIGNATURE_SOLUTION)
     bloc_fiabilite_domaine(
         titre="Portefeuille et seuil de référence (65 / 100)",
         sources="Données de base des dossiers (typologie, code NAF, montant), réglages d'audit et évaluations enregistrées.",
@@ -1586,9 +1602,9 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
     obs = observations_bases_souveraines(dossier)
     pieces = normaliser_pieces_dossier(dossier)
 
-    st.title(f"Audit Marché & IA — {dossier['nom_cible']} ({typo})")
+    st.title(f"{NOM_SOLUTION} — {dossier['nom_cible']} ({typo})")
     st.caption(
-        f"Code postal : {dossier['code_postal']} • Code NAF : {dossier['code_naf']} • "
+        f"*{SIGNATURE_SOLUTION}* • Code postal : {dossier['code_postal']} • Code NAF : {dossier['code_naf']} • "
         f"Opération : {dossier['montant_ke']:.0f} k€ • "
         f"Suggestions auto : décote CA {suggestions['decote_ca_suggeree']:.0f} %, stress IA {suggestions['stress_ia_suggere']:.0f} %"
     )
@@ -1994,21 +2010,21 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             st.download_button(
                 label="Télécharger l'avis expert (.md)",
                 data=bilan_export["avis_redige"].encode("utf-8"),
-                file_name=f"avis_expert_{dossier['nom_cible'].lower().replace(' ', '_')}.md",
+                file_name=f"archetype_audit_avis_{dossier['nom_cible'].lower().replace(' ', '_')}.md",
                 mime="text/markdown",
             )
         with col_b2:
             st.download_button(
                 label="Exporter Excel (.xlsx)",
                 data=build_excel_export(dossier, bilan_export),
-                file_name=f"audit_{dossier['nom_cible'].lower().replace(' ', '_')}.xlsx",
+                file_name=f"archetype_audit_{dossier['nom_cible'].lower().replace(' ', '_')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )
         with col_b3:
             st.download_button(
                 label="Télécharger TBI-RU (.html)",
                 data=build_tbi_ru_html(dossier, bilan_export).encode("utf-8"),
-                file_name=f"TBI_RU_{dossier['nom_cible'].lower().replace(' ', '_')}.html",
+                file_name=f"TBI_RU_Archetype_Audit_{dossier['nom_cible'].lower().replace(' ', '_')}.html",
                 mime="text/html",
             )
         with col_b4:
@@ -2021,7 +2037,7 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Market & AI Audit", page_icon="📊", layout="wide")
+    st.set_page_config(page_title=f"{NOM_SOLUTION} — Avis Expert", page_icon="📊", layout="wide")
     ensure_session_state()
     vue = render_sidebar()
     dossier = get_active_dossier()
