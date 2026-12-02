@@ -266,11 +266,11 @@ def default_dossiers() -> List[Dict[str, Any]]:
             "code_postal": "35000",
             "code_naf": "71.12B",
             "montant_ke": 850.0,
-            "score_brut": 75.0,
-            "note_demande": 78.0,
-            "note_concurrence": 64.0,
+            "score_brut": 72.0,
+            "note_demande": 76.0,
+            "note_concurrence": 66.0,
             "note_barrieres": 72.0,
-            "note_trajectoire": 68.0,
+            "note_trajectoire": 70.0,
             "decote_ca_pct": 12.0,
             "justif_decote_ca": (
                 "Décote prudente de 12 % retenue : le carnet signé couvre 60 % de l'objectif annuel "
@@ -330,6 +330,9 @@ def default_dossiers() -> List[Dict[str, Any]]:
                 "Suivre la signature des deux contrats du second semestre, l'embauche du technicien et "
                 "la concentration sur les 3 premiers clients."
             ),
+            "diagnostic_editable": "",
+            "recommandations_editables": "",
+            "avis_editable": "",
             "entretiens": {
                 "Q-01": "Nous avons un carnet de commandes signé couvrant 60 % de l'objectif annuel avec des clients récurrents en Bretagne, mais la signature de deux gros contrats sur le second semestre reste en attente de validation budgétaire.",
                 "Q-02": "Sur le standard à bas prix, la concurrence est forte, mais notre valeur ajoutée sur-mesure, nos délais courts et notre proximité terrain nous permettent de défendre nos offres auprès des donneurs d'ordre régionaux.",
@@ -393,6 +396,9 @@ def default_dossiers() -> List[Dict[str, Any]]:
             "resume_marche_ia": "Fort ancrage territorial et utilité sociale reconnue, mais vulnérabilité financière liée à l'échéance d'une convention.",
             "resume_preuves_entretien": "Pièces datées fournies, mais renouvellement non encore acté par écrit.",
             "condition_suite": "Sécuriser par écrit le relais financier avant toute décision d'engagement.",
+            "diagnostic_editable": "",
+            "recommandations_editables": "",
+            "avis_editable": "",
             "entretiens": {
                 "Q-07": "Renouvellement de convention en attente, risque de falaise si retard.",
                 "Q-08": "Fort ancrage local et utilité sociale reconnue sur le territoire.",
@@ -555,23 +561,46 @@ def texte_par_defaut_curseur(
     )
 
 
-def calculer_score_ajuste(dossier: Dict[str, Any]) -> float:
-    """Calcule un score ajusté sur 100 à partir du score brut, des décotes et des alertes."""
+def calculer_detail_score_ajuste(dossier: Dict[str, Any]) -> Dict[str, Any]:
+    """Calcule la note ajustée sur 100 de façon lisible et transparente à partir des éléments du dossier."""
     score_brut = float(dossier.get("score_brut", 70.0))
     decote_ca = float(dossier.get("decote_ca_pct", 0.0))
     stress_ia = float(dossier.get("stress_ia_pct", 0.0))
     nb_bloquantes = int(dossier.get("nb_alertes_bloquantes", 0))
     nb_mineurs = int(dossier.get("nb_points_mineurs", 0))
+    preuves_validees = bool(dossier.get("preuves_validees", True))
+    typo = str(dossier.get("typologie", "PME")).upper().strip()
+    falaise_ess = bool(dossier.get("falaise_budgetaire_active", False))
 
-    penalite_decote = min(15.0, decote_ca * 0.4)
-    penalite_ia = min(15.0, stress_ia * 0.4)
-    penalite_alertes = nb_bloquantes * 12.0 + nb_mineurs * 2.5
+    # Ajustement mesuré et proportionné : seules les fragilités réelles font baisser la note
+    retenue_decote = round(max(0.0, (decote_ca - 10.0) * 0.35), 1) if decote_ca > 10.0 else 0.0
+    retenue_ia = round(max(0.0, (stress_ia - 10.0) * 0.35), 1) if stress_ia > 10.0 else 0.0
+    retenue_preuves = 0.0 if preuves_validees else 8.0
+    retenue_falaise = 10.0 if (typo == "ESS" and falaise_ess) else 0.0
+    retenue_alertes = round(nb_bloquantes * 10.0 + nb_mineurs * 2.0, 1)
 
-    score_ajuste = score_brut - penalite_decote - penalite_ia - penalite_alertes
-    return round(max(0.0, min(100.0, score_ajuste)), 1)
+    total_retenues = round(
+        retenue_decote + retenue_ia + retenue_preuves + retenue_falaise + retenue_alertes,
+        1,
+    )
+    score_ajuste = round(max(0.0, min(100.0, score_brut - total_retenues)), 1)
+
+    explication = (
+        f"Score brut {score_brut:.1f}/100 - retenues {total_retenues:.1f} pt "
+        f"(décote >10% : -{retenue_decote:.1f}, IA >10% : -{retenue_ia:.1f}, "
+        f"preuves : -{retenue_preuves:.1f}, falaise ESS : -{retenue_falaise:.1f}, "
+        f"alertes/mineurs : -{retenue_alertes:.1f}) = {score_ajuste:.1f}/100."
+    )
+
+    return {
+        "score_ajuste": score_ajuste,
+        "score_brut": score_brut,
+        "total_retenues": total_retenues,
+        "explication": explication,
+    }
 
 
-def construire_diagnostic_marche_offre(dossier: Dict[str, Any], score_ajuste: float) -> List[Dict[str, str]]:
+def construire_diagnostic_7_leviers(dossier: Dict[str, Any], score_ajuste: float) -> List[Dict[str, str]]:
     """Formule un diagnostic concret et lisible sur les 7 leviers marché, clients, prix et offre."""
     typo = str(dossier.get("typologie", "PME")).upper().strip()
     naf = str(dossier.get("code_naf", "71.12B")).upper().strip()
@@ -604,9 +633,9 @@ def construire_diagnostic_marche_offre(dossier: Dict[str, Any], score_ajuste: fl
         ca_verdict = f"CA à sécuriser : décote prudente de {decote_ca:.0f} % à croiser avec les engagements fermes et pièces datées."
 
     perspectives_verdict = (
-        f"Perspectives positives mais encadrées (note trajectoire {note_trajectoire:.0f}/100, score ajusté {score_ajuste:.1f}/100)"
+        f"Perspectives positives mais encadrées (note trajectoire {note_trajectoire:.0f}/100, note ajustée {score_ajuste:.1f}/100)"
         if note_trajectoire >= 65.0 and score_ajuste >= 65.0
-        else f"Perspectives à consolider (note trajectoire {note_trajectoire:.0f}/100, score ajusté {score_ajuste:.1f}/100 face au seuil de 65/100)."
+        else f"Perspectives à consolider (note trajectoire {note_trajectoire:.0f}/100, note ajustée {score_ajuste:.1f}/100 face au seuil de 65/100)."
     )
 
     concurrence_verdict = (
@@ -643,8 +672,98 @@ def construire_diagnostic_marche_offre(dossier: Dict[str, Any], score_ajuste: fl
     ]
 
 
+def texte_diagnostic_par_defaut(dossier: Dict[str, Any], score_ajuste: float) -> str:
+    """Génère le texte de base du diagnostic opérationnel, entièrement modifiable ou réécrivable."""
+    leviers = construire_diagnostic_7_leviers(dossier, score_ajuste)
+    return "\n".join(f"- {item['levier']} : {item['diagnostic']}" for item in leviers)
+
+
+def construire_recommandations_structurees(dossier: Dict[str, Any], score_ajuste: float) -> List[Dict[str, str]]:
+    """Construit les recommandations et leurs conséquences à court terme et en comité."""
+    typologie = str(dossier.get("typologie", "PME")).upper().strip()
+    nb_bloquantes = int(dossier.get("nb_alertes_bloquantes", 0))
+    nb_mineurs = int(dossier.get("nb_points_mineurs", 0))
+    preuves_validees = bool(dossier.get("preuves_validees", True))
+    stress_ia_pct = float(dossier.get("stress_ia_pct", 0.0))
+    decote_ca_pct = float(dossier.get("decote_ca_pct", 0.0))
+    falaise_ess = bool(dossier.get("falaise_budgetaire_active", False))
+
+    condition_typologie_ok = (not falaise_ess) if typologie == "ESS" else (decote_ca_pct <= 20.0)
+    risque_ia_eleve = stress_ia_pct >= 20.0
+    score_ok = score_ajuste >= SEUIL_POSITIF
+
+    recommandations: List[Dict[str, str]] = []
+
+    if not score_ok:
+        recommandations.append({
+            "type": "Consolidation globale",
+            "action": f"Renforcer les fondamentaux du dossier pour atteindre au moins {SEUIL_POSITIF:.0f}/100.",
+            "court_terme": "Persistance de fragilités opérationnelles ou financières sur l'activité courante.",
+            "comite": "Le dossier reste sous le seuil positif et ne peut pas recevoir un avis pleinement positif.",
+        })
+
+    if not condition_typologie_ok:
+        if typologie == "ESS":
+            recommandations.append({
+                "type": "Condition préalable ESS",
+                "action": "Sécuriser les renouvellements de financements ou formaliser un plan de relais chiffré.",
+                "court_terme": "Risque de tension de trésorerie ou de contraction d'activité à l'échéance des financements.",
+                "comite": "Blocage du statut Positif ; maintien en Vigilance ou conditionnement strict de l'engagement.",
+            })
+        else:
+            recommandations.append({
+                "type": "Condition préalable PME",
+                "action": "Vérifier les engagements clients, la tenue des marges et les leviers face à la concurrence.",
+                "court_terme": "Risque d'écart entre chiffre d'affaires prévu et réalisé avec tension sur la trésorerie.",
+                "comite": "Refus ou ajournement du statut Positif, révision du dimensionnement ou demande de pièces complémentaires.",
+            })
+
+    if risque_ia_eleve:
+        recommandations.append({
+            "type": "Plan d'adaptation IA",
+            "action": "Préciser la stratégie de défense de valeur, les gains attendus et le budget d'adaptation IA.",
+            "court_terme": "Risque de compression des marges ou de perte d'attractivité face à des solutions automatisées.",
+            "comite": "Inscription d'une réserve ou d'une condition préalable avant validation définitive.",
+        })
+
+    if not preuves_validees:
+        recommandations.append({
+            "type": "Vérification probatoire",
+            "action": "Fournir des pièces datées probantes et lever les écarts constatés lors de l'entretien.",
+            "court_terme": "Absence de validation objective des hypothèses financières, commerciales ou d'impact.",
+            "comite": "Ajournement de l'avis en comité tant que le socle probant n'est pas consolidé.",
+        })
+
+    if nb_mineurs > 0:
+        recommandations.append({
+            "type": "Encadrement & suivi",
+            "action": f"Mettre en place un suivi ciblé sur les {nb_mineurs} point(s) mineur(s) identifié(s).",
+            "court_terme": "Risque de dérive progressive sur un point secondaire en l'absence de suivi.",
+            "comite": "Statut ramené à Positif sous condition ou assorti d'un point d'étape de suivi.",
+        })
+
+    if not recommandations:
+        recommandations.append({
+            "type": "Suivi courant",
+            "action": "Maintenir le suivi régulier des indicateurs clés et vérifier la tenue des engagements.",
+            "court_terme": "Pas d'alerte immédiate dès lors que l'exécution reste conforme au plan.",
+            "comite": "Maintien d'un avis positif sous réserve du respect des engagements retenus.",
+        })
+
+    return recommandations
+
+
+def texte_recommandations_par_defaut(dossier: Dict[str, Any], score_ajuste: float) -> str:
+    """Génère le texte de base des recommandations et conséquences, entièrement modifiable ou réécrivable."""
+    recos = construire_recommandations_structurees(dossier, score_ajuste)
+    return "\n".join(
+        f"- [{rec['type']}] {rec['action']} | À court terme si non suivi : {rec['court_terme']} | En comité si non suivi : {rec['comite']}"
+        for rec in recos
+    )
+
+
 def construire_donnees_radar(dossier: Dict[str, Any], score_ajuste: float) -> Dict[str, List[float]]:
-    """Prépare les axes de la toile d'araignée alignés sur le profil réel et le score ajusté."""
+    """Prépare les axes de la toile d'araignée directement alignés avec les notes de critères et le score ajusté."""
     pieces = normaliser_pieces_dossier(dossier)
     nb_cochees = sum(1 for v in pieces.values() if v["cochee"])
     score_preuves = round((nb_cochees / len(PIECES_PROBANTES_ATTENDUES)) * 100.0, 1)
@@ -714,7 +833,8 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
     """Évalue le seuil à 65/100, la conditionnalité, les risques, recos, conséquences et avis rédigé."""
     typologie = str(dossier.get("typologie", "PME")).upper().strip()
     nom_cible = str(dossier.get("nom_cible", "Dossier sans nom")).strip()
-    score_ajuste = calculer_score_ajuste(dossier)
+    detail_score = calculer_detail_score_ajuste(dossier)
+    score_ajuste = detail_score["score_ajuste"]
     ecart_seuil = round(score_ajuste - SEUIL_POSITIF, 1)
 
     nb_bloquantes = int(dossier.get("nb_alertes_bloquantes", 0))
@@ -785,18 +905,21 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         },
     ]
 
-    diagnostic_7_leviers = construire_diagnostic_marche_offre(dossier, score_ajuste)
+    diagnostic_7_leviers = construire_diagnostic_7_leviers(dossier, score_ajuste)
+    diagnostic_texte = str(dossier.get("diagnostic_editable") or "").strip() or texte_diagnostic_par_defaut(dossier, score_ajuste)
+
+    recommandations = construire_recommandations_structurees(dossier, score_ajuste)
+    recommandations_texte = str(dossier.get("recommandations_editables") or "").strip() or texte_recommandations_par_defaut(dossier, score_ajuste)
 
     points_forts: List[str] = []
     points_faibles: List[str] = []
     red_flags: List[str] = []
     zones_risques: List[Dict[str, str]] = []
-    recommandations: List[Dict[str, str]] = []
 
     if score_ok:
         points_forts.append(f"Note ajustée de {score_ajuste:.1f}/100 au-dessus du seuil de {SEUIL_POSITIF:.0f}/100.")
     else:
-        points_faibles.append(f"Note ajustée de {score_ajuste:.1f}/100 sous le seuil positif de {SEUIL_POSITIF:.0f}/100.")
+        points_faibles.append(f"Note ajustée de {score_ajuste:.1f}/100 sous le seuil positif de {SEUIL_POSITIF:.0f}/100 ({detail_score['explication']}).")
 
     if preuves_validees and nb_pieces_cochees >= 2:
         points_forts.append(f"Socle probant étayé avec {nb_pieces_cochees}/{len(PIECES_PROBANTES_ATTENDUES)} catégories de pièces cochées.")
@@ -838,13 +961,6 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
             "gravite": "Élevé",
             "constat": f"Note ajustée de {score_ajuste:.1f}/100, sous le seuil positif de {SEUIL_POSITIF:.0f}/100 ({ecart_seuil:+.1f} pt).",
         })
-        recommandations.append({
-            "type": "Consolidation globale",
-            "action": f"Renforcer les fondamentaux du dossier pour atteindre au moins {SEUIL_POSITIF:.0f}/100.",
-            "court_terme": "Persistance de fragilités opérationnelles ou financières sur l'activité courante.",
-            "comite": "Le dossier reste sous le seuil positif et ne peut pas recevoir un avis pleinement positif.",
-        })
-
     if not condition_typologie_ok:
         if typologie == "ESS":
             zones_risques.append({
@@ -852,117 +968,79 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
                 "gravite": "Élevé",
                 "constat": justif_falaise or "Échéance de convention ou de financement non sécurisée à court terme.",
             })
-            recommandations.append({
-                "type": "Condition préalable ESS",
-                "action": "Sécuriser les renouvellements de financements ou formaliser un plan de relais chiffré.",
-                "court_terme": "Risque de tension de trésorerie ou de contraction d'activité à l'échéance des financements.",
-                "comite": "Blocage du statut Positif ; maintien en Vigilance ou conditionnement strict de l'engagement.",
-            })
         else:
             zones_risques.append({
                 "zone": "Marché, concurrence & hypothèses PME",
                 "gravite": "Élevé",
                 "constat": justif_decote or f"Décote d'activité de {decote_ca_pct:.0f} % reflétant une sensibilité commerciale ou concurrentielle.",
             })
-            recommandations.append({
-                "type": "Condition préalable PME",
-                "action": "Vérifier les engagements clients, la tenue des marges et les leviers face à la concurrence.",
-                "court_terme": "Risque d'écart entre chiffre d'affaires prévu et réalisé avec tension sur la trésorerie.",
-                "comite": "Refus ou ajournement du statut Positif, révision du dimensionnement ou demande de pièces complémentaires.",
-            })
-
     if risque_ia_eleve:
         zones_risques.append({
             "zone": "Exposition & impact IA",
             "gravite": "Élevé",
             "constat": justif_ia or f"Niveau de stress IA de {stress_ia_pct:.0f} % impactant l'offre, les tarifs ou les processus.",
         })
-        recommandations.append({
-            "type": "Plan d'adaptation IA",
-            "action": "Préciser la stratégie de défense de valeur, les gains attendus et le budget d'adaptation IA.",
-            "court_terme": "Risque de compression des marges ou de perte d'attractivité face à des solutions automatisées.",
-            "comite": "Inscription d'une réserve ou d'une condition préalable avant validation définitive.",
-        })
-
     if not preuves_validees:
         zones_risques.append({
             "zone": "Fiabilité des preuves & cohérence d'entretien",
             "gravite": "Élevé",
             "constat": "Pièces justificatives datées manquantes ou écarts non levés avec les déclarations d'entretien.",
         })
-        recommandations.append({
-            "type": "Vérification probatoire",
-            "action": "Fournir des pièces datées probantes et lever les écarts constatés lors de l'entretien.",
-            "court_terme": "Absence de validation objective des hypothèses financières, commerciales ou d'impact.",
-            "comite": "Ajournement de l'avis en comité tant que le socle probant n'est pas consolidé.",
+    if nb_mineurs > 0 and not zones_risques:
+        zones_risques.append({
+            "zone": "Points de vigilance secondaires",
+            "gravite": "Modéré",
+            "constat": f"{nb_mineurs} point(s) mineur(s) relevé(s) sans bloquer le seuil de {SEUIL_POSITIF:.0f}/100.",
         })
-
-    if nb_mineurs > 0:
-        if not zones_risques:
-            zones_risques.append({
-                "zone": "Points de vigilance secondaires",
-                "gravite": "Modéré",
-                "constat": f"{nb_mineurs} point(s) mineur(s) relevé(s) sans bloquer le seuil de {SEUIL_POSITIF:.0f}/100.",
-            })
-        recommandations.append({
-            "type": "Encadrement & suivi",
-            "action": f"Mettre en place un suivi ciblé sur les {nb_mineurs} point(s) mineur(s) identifié(s).",
-            "court_terme": "Risque de dérive progressive sur un point secondaire en l'absence de suivi.",
-            "comite": "Statut ramené à Positif sous condition ou assorti d'un point d'étape de suivi.",
-        })
-
     if not zones_risques:
         zones_risques.append({
             "zone": "Synthèse des risques",
             "gravite": "Faible",
             "constat": f"Aucune alerte bloquante ni zone de risque critique au-dessus du seuil de {SEUIL_POSITIF:.0f}/100.",
         })
-        recommandations.append({
-            "type": "Suivi courant",
-            "action": "Maintenir le suivi régulier des indicateurs clés et vérifier la tenue des engagements.",
-            "court_terme": "Pas d'alerte immédiate dès lors que l'exécution reste conforme au plan.",
-            "comite": "Maintien d'un avis positif sous réserve du respect des engagements retenus.",
-        })
 
     radar = construire_donnees_radar(dossier, score_ajuste)
     radar_lecture = " ; ".join(
         f"{axe} : {val:.0f}/100" for axe, val in zip(radar["axes"], radar["valeurs_profil"])
     )
-    diag_prose = " — ".join(f"{item['levier']} : {item['diagnostic']}" for item in diagnostic_7_leviers)
     forts_txt = " ; ".join(points_forts) if points_forts else "Points forts à préciser."
     faibles_txt = " ; ".join(points_faibles) if points_faibles else "Aucun point faible majeur isolé."
     red_flags_txt = " ; ".join(red_flags)
-    recos_txt = " ; ".join(
-        f"{rec['type']} — {rec['action']} (à court terme si non suivi : {rec['court_terme']} ; en comité si non suivi : {rec['comite']})"
-        for rec in recommandations
-    )
     suite_txt = str(dossier.get("condition_suite") or "").strip() or "Assurer le suivi des engagements lors du prochain point d'étape."
 
-    avis_redige = (
+    avis_genere = (
         f"AVIS D'AUDIT — {nom_cible} ({typologie})\n"
         f"Note et décision (seuil positif : {SEUIL_POSITIF:.0f}/100) : Note ajustée de {score_ajuste:.1f}/100 "
-        f"({ecart_seuil:+.1f} pt vs le seuil de {SEUIL_POSITIF:.0f}/100), statut « {statut} ».\n\n"
+        f"({ecart_seuil:+.1f} pt vs le seuil de {SEUIL_POSITIF:.0f}/100), statut « {statut} ».\n"
+        f"Lecture du score : {detail_score['explication']}\n\n"
         f"Toile d'araignée : {radar_lecture} (repère seuil : {SEUIL_POSITIF:.0f}/100).\n\n"
-        f"Lecture opérationnelle (secteur, CA, perspectives, concurrence, clients, prix, offre) : {diag_prose}.\n\n"
+        f"Diagnostic opérationnel :\n{diagnostic_texte}\n\n"
         f"Points forts : {forts_txt}\n\n"
         f"Points faibles : {faibles_txt}\n\n"
         f"Red Flags : {red_flags_txt}\n\n"
-        f"Recommandations, conséquences si non suivies et suite : {recos_txt} Suite : {suite_txt}"
+        f"Recommandations et conséquences si non suivies :\n{recommandations_texte}\n\n"
+        f"Suite : {suite_txt}"
     )
+
+    avis_redige = str(dossier.get("avis_editable") or "").strip() or avis_genere
 
     return {
         "score_ajuste": score_ajuste,
+        "detail_score": detail_score,
         "ecart_seuil": ecart_seuil,
         "statut": statut,
         "niveau": niveau,
         "conditions_liste": conditions_liste,
         "diagnostic_7_leviers": diagnostic_7_leviers,
+        "diagnostic_texte": diagnostic_texte,
         "points_forts": points_forts,
         "points_faibles": points_faibles,
         "red_flags": red_flags,
         "zones_risques": zones_risques,
         "recommandations": recommandations,
+        "recommandations_texte": recommandations_texte,
         "radar": radar,
+        "avis_genere": avis_genere,
         "avis_redige": avis_redige,
     }
 
@@ -1081,20 +1159,15 @@ def build_tbi_ru_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
         f"<li><strong>{'✔' if c['validee'] else '✘'} {html.escape(c['libelle'])}</strong> — {html.escape(c['detail'])}</li>"
         for c in bilan["conditions_liste"]
     )
-    leviers_html = "".join(
-        f"<tr><td class='col-levier'><strong>{html.escape(item['levier'])}</strong></td><td>{html.escape(item['diagnostic'])}</td></tr>"
-        for item in bilan["diagnostic_7_leviers"]
-    )
     forts_html = "".join(f"<li>{html.escape(pf)}</li>" for pf in bilan["points_forts"])
     faibles_html = "".join(f"<li>{html.escape(pfa)}</li>" for pfa in bilan["points_faibles"])
     red_flags_html = "".join(f"<li>{html.escape(rf)}</li>" for rf in bilan["red_flags"])
-    recos_html = "".join(
-        f"<div class='reco-card'>"
-        f"<div class='reco-titre'>[{html.escape(rec['type'])}] {html.escape(rec['action'])}</div>"
-        f"<div class='reco-meta'><strong>Court terme :</strong> {html.escape(rec['court_terme'])}</div>"
-        f"<div class='reco-meta'><strong>En comité :</strong> {html.escape(rec['comite'])}</div>"
-        f"</div>"
-        for rec in bilan["recommandations"]
+
+    diag_html = "<br>".join(
+        html.escape(ligne) for ligne in str(bilan["diagnostic_texte"]).splitlines() if ligne.strip()
+    )
+    recos_html = "<br>".join(
+        html.escape(ligne) for ligne in str(bilan["recommandations_texte"]).splitlines() if ligne.strip()
     )
     avis_html = "<br><br>".join(
         html.escape(bloc).replace("\n", "<br>")
@@ -1122,13 +1195,6 @@ def build_tbi_ru_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
   .box h2 {{ margin: 0 0 8px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #1e3a8a; border-bottom: 1px solid #e2e8f0; padding-bottom: 5px; }}
   ul {{ margin: 6px 0 0 18px; padding: 0; }}
   li {{ margin-bottom: 5px; }}
-  table {{ width: 100%; border-collapse: collapse; margin-top: 6px; }}
-  th, td {{ border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical-align: top; }}
-  th {{ background: #e2e8f0; font-size: 11px; text-transform: uppercase; }}
-  .col-levier {{ width: 145px; white-space: nowrap; background: #f1f5f9; }}
-  .reco-card {{ border-left: 4px solid #1e3a8a; background: #f8fafc; padding: 8px 12px; margin-bottom: 8px; border-radius: 0 6px 6px 0; }}
-  .reco-titre {{ font-weight: 700; color: #0f172a; }}
-  .reco-meta {{ font-size: 11.5px; color: #334155; margin-top: 3px; }}
   .avis-box {{ border: 1px solid #94a3b8; border-radius: 8px; padding: 14px; background: #ffffff; }}
   .footer {{ margin-top: 18px; padding-top: 10px; border-top: 1px solid #e2e8f0; font-size: 10.5px; color: #64748b; display: flex; justify-content: space-between; }}
 </style>
@@ -1162,16 +1228,13 @@ def build_tbi_ru_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
   </div>
 
   <div class="box" style="margin-bottom:16px; background:#ffffff;">
-    <h2>Diagnostic opérationnel (secteur, CA, perspectives, concurrence, clients, prix, offre)</h2>
-    <table>
-      <thead><tr><th>Levier</th><th>Appréciation d'audit</th></tr></thead>
-      <tbody>{leviers_html}</tbody>
-    </table>
+    <h2>Diagnostic opérationnel</h2>
+    <div>{diag_html}</div>
   </div>
 
   <div class="box" style="margin-bottom:16px; background:#ffffff;">
     <h2>Recommandations et conséquences en cas de non-suivi</h2>
-    {recos_html}
+    <div>{recos_html}</div>
   </div>
 
   <div class="avis-box">
@@ -1227,6 +1290,9 @@ def load_dossiers_from_supabase(client: Any) -> Optional[List[Dict[str, Any]]]:
                 "resume_marche_ia": str(r.get("resume_marche_ia") or ""),
                 "resume_preuves_entretien": str(r.get("resume_preuves_entretien") or ""),
                 "condition_suite": str(r.get("condition_suite") or ""),
+                "diagnostic_editable": str(r.get("diagnostic_editable") or ""),
+                "recommandations_editables": str(r.get("recommandations_editables") or ""),
+                "avis_editable": str(r.get("avis_editable") or ""),
                 "entretiens": r.get("entretiens") if isinstance(r.get("entretiens"), dict) else {},
             })
         return dossiers
@@ -1266,7 +1332,7 @@ def save_dossier_to_supabase(client: Any, dossier: Dict[str, Any], bilan: Dict[s
 
 
 def build_excel_export(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> bytes:
-    """Génère un classeur Excel (.xlsx) contenant la synthèse, le diagnostic, les risques, les recos et l'avis."""
+    """Génère un classeur Excel (.xlsx) contenant la synthèse, le diagnostic, les recommandations et l'avis."""
     output = io.BytesIO()
     df_synthese = pd.DataFrame([{
         "Dossier": dossier["nom_cible"],
@@ -1283,15 +1349,13 @@ def build_excel_export(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> bytes:
         "Red Flags / Alertes bloquantes": dossier["nb_alertes_bloquantes"],
         "Points mineurs": dossier["nb_points_mineurs"],
     }])
-    df_diag = pd.DataFrame(bilan["diagnostic_7_leviers"])
-    df_risques = pd.DataFrame(bilan["zones_risques"])
-    df_recos = pd.DataFrame(bilan["recommandations"])
+    df_diag = pd.DataFrame([{"Diagnostic opérationnel": bilan["diagnostic_texte"]}])
+    df_recos = pd.DataFrame([{"Recommandations et conséquences": bilan["recommandations_texte"]}])
     df_avis = pd.DataFrame([{"Avis d'audit rédigé": bilan["avis_redige"]}])
 
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         df_synthese.to_excel(writer, sheet_name="Synthese_Note", index=False)
-        df_diag.to_excel(writer, sheet_name="Diagnostic_Marche_Offre", index=False)
-        df_risques.to_excel(writer, sheet_name="Zones_de_Risques", index=False)
+        df_diag.to_excel(writer, sheet_name="Diagnostic_Operationnel", index=False)
         df_recos.to_excel(writer, sheet_name="Recommandations", index=False)
         df_avis.to_excel(writer, sheet_name="Avis_Redige", index=False)
     output.seek(0)
@@ -1377,6 +1441,9 @@ def render_sidebar() -> str:
                     "justif_falaise_ess": "",
                     "analyse_ia_detail": "",
                     "pieces_probantes": {},
+                    "diagnostic_editable": "",
+                    "recommandations_editables": "",
+                    "avis_editable": "",
                     "entretiens": {},
                 }
                 sug = suggerer_pourcentages_initiaux(temp_d)
@@ -1745,10 +1812,10 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
     with tab5:
         bilan = evaluer_dossier_complet(dossier)
         bloc_fiabilite_domaine(
-            titre="5. Synthèse, Toile d'araignée, Diagnostic marché/offre, Red Flags & Avis rédigé",
-            sources="Consolidation de la note face au seuil de 65/100, des axes de la toile d'araignée, des 7 leviers opérationnels, des Red Flags et des recommandations.",
+            titre="5. Synthèse, Toile d'araignée, Diagnostic opérationnel, Recommandations & Avis rédigé",
+            sources="Consolidation de la note face au seuil de 65/100, des axes de la toile d'araignée, du diagnostic opérationnel, des recommandations et de l'avis d'audit.",
             criteres="Atteinte du seuil de 65/100 et conditions cumulatives, lecture cohérente du radar, clarté des points forts/faibles, des Red Flags et des conséquences si non suivies.",
-            modulation="L'avis rédigé en prose est généré à partir de ces éléments et reste entièrement modifiable avant téléchargement (.md, .xlsx ou TBI-RU .html).",
+            modulation="Chaque rubrique (diagnostic opérationnel, recommandations et avis d'audit) part d'une base générée mais peut être modifiée ou réécrite intégralement par l'auditeur.",
             expanded=False,
         )
 
@@ -1760,6 +1827,8 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             st.metric("Statut du dossier", bilan["statut"])
         with c3:
             st.metric("Red Flags bloquants", str(dossier["nb_alertes_bloquantes"]))
+
+        st.caption(f"Explication de la note : {bilan['detail_score']['explication']}")
 
         banniere = (
             f"**{dossier['nom_cible']} ({dossier['typologie']}) — Statut : {bilan['statut']}** "
@@ -1802,35 +1871,64 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
                 st.markdown(f"- 🚩 {rf}")
 
         st.divider()
-        st.subheader("Diagnostic opérationnel (secteur, CA, perspectives, concurrence, clients, prix, offre)")
-        for item in bilan["diagnostic_7_leviers"]:
-            st.markdown(f"- **{item['levier']} :** {item['diagnostic']}")
-
-        st.divider()
-        st.subheader("Recommandations et conséquences si non suivies")
-        for rec in bilan["recommandations"]:
-            st.markdown(
-                f"- **[{rec['type']}]** {rec['action']}\n"
-                f"  - *À court terme :* {rec['court_terme']}\n"
-                f"  - *En comité :* {rec['comite']}"
-            )
-
-        st.divider()
-        st.subheader("Avis d'audit rédigé (modifiable avant export)")
-        avis_edite = st.text_area(
-            "Avis complet en prose (note, toile d'araignée, diagnostic marché/offre, points forts, points faibles, Red Flags et recommandations)",
-            value=bilan["avis_redige"],
-            height=320,
-            key=f"av_{dossier['id']}",
+        st.subheader("Diagnostic opérationnel (modifiable ou réécrivable intégralement)")
+        if not str(dossier.get("diagnostic_editable") or "").strip():
+            dossier["diagnostic_editable"] = texte_diagnostic_par_defaut(dossier, bilan["score_ajuste"])
+        col_d_btn, _ = st.columns([1, 3])
+        with col_d_btn:
+            if st.button("Régénérer la base du diagnostic", key=f"regen_diag_{dossier['id']}"):
+                dossier["diagnostic_editable"] = texte_diagnostic_par_defaut(dossier, bilan["score_ajuste"])
+                st.rerun()
+        dossier["diagnostic_editable"] = st.text_area(
+            "Diagnostic opérationnel (secteur, CA, perspectives, concurrence, clients, prix, offre)",
+            value=str(dossier.get("diagnostic_editable", "")),
+            height=185,
+            key=f"diag_area_{dossier['id']}",
         )
-        bilan_export = dict(bilan)
-        bilan_export["avis_redige"] = avis_edite
+
+        st.divider()
+        st.subheader("Recommandations et conséquences si non suivies (modifiable ou réécrivable intégralement)")
+        if not str(dossier.get("recommandations_editables") or "").strip():
+            dossier["recommandations_editables"] = texte_recommandations_par_defaut(dossier, bilan["score_ajuste"])
+        col_r_btn, _ = st.columns([1, 3])
+        with col_r_btn:
+            if st.button("Régénérer la base des recommandations", key=f"regen_reco_{dossier['id']}"):
+                dossier["recommandations_editables"] = texte_recommandations_par_defaut(dossier, bilan["score_ajuste"])
+                st.rerun()
+        dossier["recommandations_editables"] = st.text_area(
+            "Recommandations et conséquences (à court terme et en comité)",
+            value=str(dossier.get("recommandations_editables", "")),
+            height=150,
+            key=f"reco_area_{dossier['id']}",
+        )
+
+        st.divider()
+        st.subheader("Avis d'audit rédigé (modifiable ou réécrivable intégralement)")
+        bilan_maj = evaluer_dossier_complet(dossier)
+        if not str(dossier.get("avis_editable") or "").strip():
+            dossier["avis_editable"] = bilan_maj["avis_genere"]
+        col_a_btn, _ = st.columns([1, 3])
+        with col_a_btn:
+            if st.button("Régénérer la base de l'avis", key=f"regen_avis_{dossier['id']}"):
+                dossier["avis_editable"] = bilan_maj["avis_genere"]
+                st.rerun()
+        dossier["avis_editable"] = st.text_area(
+            "Avis d'audit complet en prose",
+            value=str(dossier.get("avis_editable", "")),
+            height=290,
+            key=f"avis_area_{dossier['id']}",
+        )
+
+        bilan_export = dict(bilan_maj)
+        bilan_export["diagnostic_texte"] = str(dossier.get("diagnostic_editable", ""))
+        bilan_export["recommandations_texte"] = str(dossier.get("recommandations_editables", ""))
+        bilan_export["avis_redige"] = str(dossier.get("avis_editable", ""))
 
         col_b1, col_b2, col_b3, col_b4 = st.columns(4)
         with col_b1:
             st.download_button(
                 label="Télécharger l'avis (.md)",
-                data=avis_edite.encode("utf-8"),
+                data=bilan_export["avis_redige"].encode("utf-8"),
                 file_name=f"avis_audit_{dossier['nom_cible'].lower().replace(' ', '_')}.md",
                 mime="text/markdown",
             )
