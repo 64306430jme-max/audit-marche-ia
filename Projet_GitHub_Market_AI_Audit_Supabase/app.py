@@ -267,9 +267,9 @@ def default_dossiers() -> List[Dict[str, Any]]:
             "montant_ke": 850.0,
             "score_brut": 75.0,
             "note_demande": 78.0,
-            "note_concurrence": 72.0,
-            "note_barrieres": 74.0,
-            "note_trajectoire": 76.0,
+            "note_concurrence": 64.0,
+            "note_barrieres": 72.0,
+            "note_trajectoire": 68.0,
             "decote_ca_pct": 12.0,
             "justif_decote_ca": (
                 "Décote prudente de 12 % retenue : le carnet signé couvre 60 % de l'objectif annuel "
@@ -353,7 +353,7 @@ def default_dossiers() -> List[Dict[str, Any]]:
             "note_demande": 74.0,
             "note_concurrence": 66.0,
             "note_barrieres": 72.0,
-            "note_trajectoire": 60.0,
+            "note_trajectoire": 58.0,
             "decote_ca_pct": 10.0,
             "justif_decote_ca": "Décote de 10 % sur les recettes propres dans l'attente de la confirmation écrite du renouvellement de convention.",
             "stress_ia_pct": 6.0,
@@ -570,12 +570,85 @@ def calculer_score_ajuste(dossier: Dict[str, Any]) -> float:
     return round(max(0.0, min(100.0, score_ajuste)), 1)
 
 
-def construire_donnees_radar(dossier: Dict[str, Any], score_ajuste: float) -> Dict[str, List[float]]:
-    """Prépare les axes de la toile d'araignée : potentiel/solidité de l'entreprise vs garde-fous/risques."""
+def construire_diagnostic_marche_offre(dossier: Dict[str, Any], score_ajuste: float) -> List[Dict[str, str]]:
+    """Formule un diagnostic concret et lisible sur les 7 leviers marché, clients, prix et offre."""
+    typo = str(dossier.get("typologie", "PME")).upper().strip()
+    naf = str(dossier.get("code_naf", "71.12B")).upper().strip()
+    decote_ca = float(dossier.get("decote_ca_pct", 10.0))
+    stress_ia = float(dossier.get("stress_ia_pct", 10.0))
+    falaise = bool(dossier.get("falaise_budgetaire_active", False))
     pieces = normaliser_pieces_dossier(dossier)
-    score_preuves = round((sum(1 for v in pieces.values() if v["cochee"]) / len(PIECES_PROBANTES_ATTENDUES)) * 100.0, 1)
+    nb_pieces = sum(1 for v in pieces.values() if v["cochee"])
+
+    note_demande = float(dossier.get("note_demande", 72.0))
+    note_concurrence = float(dossier.get("note_concurrence", 70.0))
+    note_barrieres = float(dossier.get("note_barrieres", 70.0))
+    note_trajectoire = float(dossier.get("note_trajectoire", 70.0))
+
+    secteur_verdict = (
+        f"Secteur porteur / dynamique sur le repère {naf} (note demande {note_demande:.0f}/100)"
+        if note_demande >= 65.0
+        else f"Secteur à demande modérée ou sous tension sur le repère {naf} (note demande {note_demande:.0f}/100)"
+    )
+
+    if typo == "ESS" and falaise:
+        ca_verdict = (
+            f"CA / financements partiellement exposés : falaise budgétaire signalée"
+            + (f" à {dossier.get('falaise_horizon_mois', 0)} mois" if dossier.get("falaise_horizon_mois") else "")
+            + f" et décote prudente de {decote_ca:.0f} %."
+        )
+    elif decote_ca <= 12.0 and nb_pieces >= 2:
+        ca_verdict = f"CA relativement assuré sur le socle vérifié ({nb_pieces}/4 pièces cochées, décote prudente de {decote_ca:.0f} %)."
+    else:
+        ca_verdict = f"CA à sécuriser : décote prudente de {decote_ca:.0f} % à croiser avec les engagements fermes et pièces datées."
+
+    perspectives_verdict = (
+        f"Perspectives positives mais encadrées (note trajectoire {note_trajectoire:.0f}/100, score ajusté {score_ajuste:.1f}/100)"
+        if note_trajectoire >= 65.0 and score_ajuste >= 65.0
+        else f"Perspectives à consolider (note trajectoire {note_trajectoire:.0f}/100, score ajusté {score_ajuste:.1f}/100 face au seuil de 65/100)."
+    )
+
+    concurrence_verdict = (
+        f"Concurrence maîtrisée / positionnement défendable (note concurrence {note_concurrence:.0f}/100)"
+        if note_concurrence >= 65.0
+        else f"Concurrence forte ou pression concurrentielle marquée (note concurrence {note_concurrence:.0f}/100)."
+    )
+
+    entretiens = dossier.get("entretiens") or {}
+    q06_txt = str(entretiens.get("Q-06") or "").lower()
+    if any(k in q06_txt for k in ["42 %", "concentration", "dépendance", "trois premiers", "cinq premiers"]):
+        clients_verdict = "Clients présents mais concentration à surveiller (risque si un client ou financeur clé reporte ou se retire)."
+    else:
+        clients_verdict = "Base clients / partenaires identifiée à vérifier par l'ancienneté et la récurrence des commandes."
+
+    if stress_ia >= 20.0 or decote_ca >= 20.0:
+        prix_verdict = "Prix et marges sous vigilance : sensibilité aux tarifs, aux coûts d'adaptation ou aux remises face à la concurrence."
+    else:
+        prix_verdict = "Prix cohérents avec le positionnement retenu, sous réserve de maintenir les marges sur chaque affaire."
+
+    if note_barrieres >= 68.0 and stress_ia < 20.0:
+        offre_verdict = f"Offre suffisamment différenciante (note barrières/positionnement {note_barrieres:.0f}/100, stress IA {stress_ia:.0f} %)."
+    else:
+        offre_verdict = f"Différenciation de l'offre à renforcer face aux alternatives ou à l'IA (note {note_barrieres:.0f}/100, stress IA {stress_ia:.0f} %)."
+
+    return [
+        {"levier": "Secteur", "diagnostic": secteur_verdict},
+        {"levier": "CA / Ressources", "diagnostic": ca_verdict},
+        {"levier": "Perspectives", "diagnostic": perspectives_verdict},
+        {"levier": "Concurrence", "diagnostic": concurrence_verdict},
+        {"levier": "Clients", "diagnostic": clients_verdict},
+        {"levier": "Prix & marges", "diagnostic": prix_verdict},
+        {"levier": "Offre", "diagnostic": offre_verdict},
+    ]
+
+
+def construire_donnees_radar(dossier: Dict[str, Any], score_ajuste: float) -> Dict[str, List[float]]:
+    """Prépare les axes de la toile d'araignée alignés sur le profil réel et le score ajusté."""
+    pieces = normaliser_pieces_dossier(dossier)
+    nb_cochees = sum(1 for v in pieces.values() if v["cochee"])
+    score_preuves = round((nb_cochees / len(PIECES_PROBANTES_ATTENDUES)) * 100.0, 1)
     if bool(dossier.get("preuves_validees", True)):
-        score_preuves = min(100.0, max(score_preuves, 75.0))
+        score_preuves = min(100.0, max(score_preuves, 70.0))
 
     resilience_ia = round(max(0.0, min(100.0, 100.0 - float(dossier.get("stress_ia_pct", 10.0)) * 2.0)), 1)
     soutenabilite_financiere = round(
@@ -590,33 +663,41 @@ def construire_donnees_radar(dossier: Dict[str, Any], score_ajuste: float) -> Di
         ),
         1,
     )
-    maitrise_alertes = round(
+    maitrise_red_flags = round(
         max(
             0.0,
             min(
                 100.0,
                 100.0
                 - int(dossier.get("nb_alertes_bloquantes", 0)) * 35.0
-                - int(dossier.get("nb_points_mineurs", 0)) * 10.0,
+                - int(dossier.get("nb_points_mineurs", 0)) * 12.0,
             ),
         ),
         1,
     )
 
     axes = [
-        "Demande & Marché",
+        "Marché & Offre",
         "Preuves datées",
         "Résilience IA",
-        "Soutenabilité financière",
-        "Absence de Red Flags",
-        "Score global ajusté",
+        "Finance & BFR",
+        "Absence Red Flags",
+        "Note ajustée",
     ]
     valeurs_profil = [
-        float(dossier.get("note_demande", dossier.get("score_brut", 72.0))),
+        round(
+            (
+                float(dossier.get("note_demande", 72.0))
+                + float(dossier.get("note_concurrence", 70.0))
+                + float(dossier.get("note_barrieres", 70.0))
+                + float(dossier.get("note_trajectoire", 70.0))
+            ) / 4.0,
+            1,
+        ),
         score_preuves,
         resilience_ia,
         soutenabilite_financiere,
-        maitrise_alertes,
+        maitrise_red_flags,
         score_ajuste,
     ]
     seuil_reference = [SEUIL_POSITIF] * len(axes)
@@ -674,7 +755,7 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
 
     conditions_liste: List[Dict[str, Any]] = [
         {
-            "libelle": f"Score ajusté supérieur ou égal à {SEUIL_POSITIF:.0f}/100",
+            "libelle": f"Note ajustée supérieure ou égale à {SEUIL_POSITIF:.0f}/100",
             "validee": score_ok,
             "detail": f"{score_ajuste:.1f}/100 ({ecart_seuil:+.1f} pt vs seuil)",
         },
@@ -703,6 +784,8 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         },
     ]
 
+    diagnostic_7_leviers = construire_diagnostic_marche_offre(dossier, score_ajuste)
+
     points_forts: List[str] = []
     points_faibles: List[str] = []
     red_flags: List[str] = []
@@ -710,9 +793,9 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
     recommandations: List[Dict[str, str]] = []
 
     if score_ok:
-        points_forts.append(f"Score ajusté de {score_ajuste:.1f}/100 au-dessus du seuil de {SEUIL_POSITIF:.0f}/100.")
+        points_forts.append(f"Note ajustée de {score_ajuste:.1f}/100 au-dessus du seuil de {SEUIL_POSITIF:.0f}/100.")
     else:
-        points_faibles.append(f"Score ajusté de {score_ajuste:.1f}/100 sous le seuil positif de {SEUIL_POSITIF:.0f}/100.")
+        points_faibles.append(f"Note ajustée de {score_ajuste:.1f}/100 sous le seuil positif de {SEUIL_POSITIF:.0f}/100.")
 
     if preuves_validees and nb_pieces_cochees >= 2:
         points_forts.append(f"Socle probant étayé avec {nb_pieces_cochees}/{len(PIECES_PROBANTES_ATTENDUES)} catégories de pièces cochées.")
@@ -727,7 +810,7 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
     if typologie == "ESS":
         if falaise_ess:
             red_flags.append(
-                f"Falaise budgétaire ESS signalée"
+                "Falaise budgétaire ESS signalée"
                 + (f" à {dossier.get('falaise_horizon_mois', 0)} mois" if dossier.get("falaise_horizon_mois") else "")
                 + (f" ({justif_falaise})" if justif_falaise else ".")
             )
@@ -737,7 +820,7 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         if decote_ca_pct > 20.0:
             red_flags.append(f"Décote d'activité PME élevée ({decote_ca_pct:.0f} %) traduisant une forte incertitude commerciale.")
         else:
-            points_forts.append(f"Décote d'activité PME maîtrisée à {decote_ca_pct:.0f} %.")
+            points_forts.append(f"Décote d'activité PME maîtrisée à {decote_ca_pct:.0f} % (sous la limite de 20 %).")
 
     if nb_bloquantes > 0:
         red_flags.append(f"{nb_bloquantes} alerte(s) bloquante(s) / Red Flag(s) ouverte(s) empêchant un statut « Positif » plein.")
@@ -752,7 +835,7 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         zones_risques.append({
             "zone": "Niveau global du dossier",
             "gravite": "Élevé",
-            "constat": f"Score ajusté de {score_ajuste:.1f}/100, sous le seuil positif de {SEUIL_POSITIF:.0f}/100 ({ecart_seuil:+.1f} pt).",
+            "constat": f"Note ajustée de {score_ajuste:.1f}/100, sous le seuil positif de {SEUIL_POSITIF:.0f}/100 ({ecart_seuil:+.1f} pt).",
         })
         recommandations.append({
             "type": "Consolidation globale",
@@ -841,9 +924,10 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         })
 
     radar = construire_donnees_radar(dossier, score_ajuste)
-    radar_lecture = ", ".join(
+    radar_lecture = " ; ".join(
         f"{axe} : {val:.0f}/100" for axe, val in zip(radar["axes"], radar["valeurs_profil"])
     )
+    diag_prose = " — ".join(f"{item['levier']} : {item['diagnostic']}" for item in diagnostic_7_leviers)
     forts_txt = " ; ".join(points_forts) if points_forts else "Points forts à préciser."
     faibles_txt = " ; ".join(points_faibles) if points_faibles else "Aucun point faible majeur isolé."
     red_flags_txt = " ; ".join(red_flags)
@@ -855,16 +939,14 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
 
     avis_redige = (
         f"AVIS D'AUDIT — {nom_cible} ({typologie})\n"
-        f"Note et décision (seuil de référence : {SEUIL_POSITIF:.0f}/100) : Le dossier obtient une note ajustée de "
-        f"{score_ajuste:.1f}/100 ({ecart_seuil:+.1f} point par rapport au seuil de {SEUIL_POSITIF:.0f}/100), pour un statut "
-        f"« {statut} ». Ce résultat ne se résume pas à un chiffre : il résulte de la confrontation entre le cadre sectoriel, "
-        f"les réponses d'entretien et les pièces datées.\n\n"
-        f"Lecture de la toile d'araignée : Le profil observé sur les différents axes ressort à {radar_lecture} "
-        f"(repère de référence : {SEUIL_POSITIF:.0f}/100).\n\n"
+        f"Note et décision (seuil positif : {SEUIL_POSITIF:.0f}/100) : Note ajustée de {score_ajuste:.1f}/100 "
+        f"({ecart_seuil:+.1f} pt vs le seuil de {SEUIL_POSITIF:.0f}/100), statut « {statut} ».\n\n"
+        f"Toile d'araignée : {radar_lecture} (repère seuil : {SEUIL_POSITIF:.0f}/100).\n\n"
+        f"Lecture opérationnelle (secteur, CA, perspectives, concurrence, clients, prix, offre) : {diag_prose}.\n\n"
         f"Points forts : {forts_txt}\n\n"
-        f"Points faibles et zones de vigilance : {faibles_txt}\n\n"
+        f"Points faibles : {faibles_txt}\n\n"
         f"Red Flags : {red_flags_txt}\n\n"
-        f"Recommandations, conséquences si non suivies et suite : {recos_txt} Suite prévue : {suite_txt}"
+        f"Recommandations, conséquences si non suivies et suite : {recos_txt} Suite : {suite_txt}"
     )
 
     return {
@@ -873,6 +955,7 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         "statut": statut,
         "niveau": niveau,
         "conditions_liste": conditions_liste,
+        "diagnostic_7_leviers": diagnostic_7_leviers,
         "points_forts": points_forts,
         "points_faibles": points_faibles,
         "red_flags": red_flags,
@@ -884,7 +967,7 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def render_toile_araignee(radar: Dict[str, List[float]], nom_cible: str) -> None:
-    """Affiche la toile d'araignée (Plotly si disponible, sinon représentation SVG lisible sans dépendance lourde)."""
+    """Affiche une toile d'araignée claire et sans libellés coupés."""
     axes = radar["axes"]
     valeurs = radar["valeurs_profil"]
     seuil = radar["seuil_reference"]
@@ -911,18 +994,30 @@ def render_toile_araignee(radar: Dict[str, List[float]], nom_cible: str) -> None
         fig.update_layout(
             polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
             showlegend=True,
-            height=380,
-            margin=dict(l=40, r=40, t=30, b=30),
+            height=400,
+            margin=dict(l=60, r=60, t=35, b=35),
         )
         st.plotly_chart(fig, use_container_width=True)
         return
 
-    # Repli SVG léger et net si plotly n'est pas installé
-    cx, cy, r_max = 170, 155, 105
+    # SVG dimensionné avec marge périphérique large pour éviter tout rognage de texte
+    cx, cy, r_max = 260, 185, 105
     n = len(axes)
     points_val: List[str] = []
     points_seuil: List[str] = []
-    labels_svg: List[str] = []
+    elements_svg: List[str] = []
+
+    for r_frac in (0.25, 0.5, 0.65, 1.0):
+        pts_ring = []
+        for i in range(n):
+            ang = -math.pi / 2 + (2 * math.pi * i / n)
+            rr = r_max * r_frac
+            pts_ring.append(f"{cx + rr * math.cos(ang):.1f},{cy + rr * math.sin(ang):.1f}")
+        dash = ' stroke-dasharray="4,3"' if abs(r_frac - 0.65) < 0.01 else ""
+        stroke_col = "#d97706" if abs(r_frac - 0.65) < 0.01 else "#e2e8f0"
+        elements_svg.append(
+            f'<polygon points="{" ".join(pts_ring)}" fill="none" stroke="{stroke_col}" stroke-width="1.2"{dash} />'
+        )
 
     for i, axe in enumerate(axes):
         angle = -math.pi / 2 + (2 * math.pi * i / n)
@@ -931,22 +1026,30 @@ def render_toile_araignee(radar: Dict[str, List[float]], nom_cible: str) -> None
         vx, vy = cx + rv * math.cos(angle), cy + rv * math.sin(angle)
         sx, sy = cx + rs * math.cos(angle), cy + rs * math.sin(angle)
         ex, ey = cx + r_max * math.cos(angle), cy + r_max * math.sin(angle)
-        lx, ly = cx + (r_max + 24) * math.cos(angle), cy + (r_max + 24) * math.sin(angle)
+        lx, ly = cx + (r_max + 22) * math.cos(angle), cy + (r_max + 22) * math.sin(angle)
+
+        cos_a = math.cos(angle)
+        if cos_a > 0.25:
+            anchor = "start"
+            lx += 4
+        elif cos_a < -0.25:
+            anchor = "end"
+            lx -= 4
+        else:
+            anchor = "middle"
 
         points_val.append(f"{vx:.1f},{vy:.1f}")
         points_seuil.append(f"{sx:.1f},{sy:.1f}")
-        labels_svg.append(
+        elements_svg.append(
             f'<line x1="{cx}" y1="{cy}" x2="{ex:.1f}" y2="{ey:.1f}" stroke="#cbd5e1" stroke-width="1" />'
-            f'<text x="{lx:.1f}" y="{ly:.1f}" font-size="10" text-anchor="middle" fill="#1e293b">{axe} ({valeurs[i]:.0f})</text>'
+            f'<text x="{lx:.1f}" y="{ly:.1f}" font-size="11" font-weight="600" text-anchor="{anchor}" fill="#1e293b">{axe} ({valeurs[i]:.0f})</text>'
         )
 
     svg_html = (
-        f'<svg viewBox="0 0 340 310" width="100%" height="310" xmlns="http://www.w3.org/2000/svg">'
-        f'<circle cx="{cx}" cy="{cy}" r="{r_max}" fill="none" stroke="#e2e8f0" stroke-width="1" />'
-        f'<circle cx="{cx}" cy="{cy}" r="{r_max*0.65:.1f}" fill="none" stroke="#94a3b8" stroke-dasharray="3,3" stroke-width="1" />'
-        f'{"".join(labels_svg)}'
-        f'<polygon points="{" ".join(points_seuil)}" fill="none" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4,3" />'
-        f'<polygon points="{" ".join(points_val)}" fill="rgba(37, 99, 235, 0.22)" stroke="#2563eb" stroke-width="2" />'
+        f'<svg viewBox="0 0 520 370" width="100%" height="360" xmlns="http://www.w3.org/2000/svg">'
+        f'{"".join(elements_svg)}'
+        f'<polygon points="{" ".join(points_seuil)}" fill="none" stroke="#d97706" stroke-width="1.6" stroke-dasharray="5,3" />'
+        f'<polygon points="{" ".join(points_val)}" fill="rgba(37, 99, 235, 0.22)" stroke="#2563eb" stroke-width="2.2" />'
         f'</svg>'
     )
     st.markdown(svg_html, unsafe_allow_html=True)
@@ -1031,12 +1134,12 @@ def save_dossier_to_supabase(client: Any, dossier: Dict[str, Any], bilan: Dict[s
 
 
 def build_excel_export(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> bytes:
-    """Génère un classeur Excel (.xlsx) contenant la synthèse, les risques, les recos et l'avis rédigé."""
+    """Génère un classeur Excel (.xlsx) contenant la synthèse, le diagnostic, les risques, les recos et l'avis."""
     output = io.BytesIO()
     df_synthese = pd.DataFrame([{
         "Dossier": dossier["nom_cible"],
         "Typologie": dossier["typologie"],
-        "Score ajusté (/100)": bilan["score_ajuste"],
+        "Note ajustée (/100)": bilan["score_ajuste"],
         "Seuil positif (/100)": SEUIL_POSITIF,
         "Écart au seuil": bilan["ecart_seuil"],
         "Statut": bilan["statut"],
@@ -1044,16 +1147,18 @@ def build_excel_export(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> bytes:
         "Justification décote CA": dossier.get("justif_decote_ca", ""),
         "Stress IA (%)": dossier["stress_ia_pct"],
         "Justification stress IA": dossier.get("justif_stress_ia", ""),
-        "Falaise budgétaire ESS": "Oui" if dossier.get("falaise_budgetaire_active") else "Non",
+        "Falaise budgétaire": "Oui" if dossier.get("falaise_budgetaire_active") else "Non",
         "Red Flags / Alertes bloquantes": dossier["nb_alertes_bloquantes"],
         "Points mineurs": dossier["nb_points_mineurs"],
     }])
+    df_diag = pd.DataFrame(bilan["diagnostic_7_leviers"])
     df_risques = pd.DataFrame(bilan["zones_risques"])
     df_recos = pd.DataFrame(bilan["recommandations"])
     df_avis = pd.DataFrame([{"Avis d'audit rédigé": bilan["avis_redige"]}])
 
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        df_synthese.to_excel(writer, sheet_name="Synthese_Score", index=False)
+        df_synthese.to_excel(writer, sheet_name="Synthese_Note", index=False)
+        df_diag.to_excel(writer, sheet_name="Diagnostic_Marche_Offre", index=False)
         df_risques.to_excel(writer, sheet_name="Zones_de_Risques", index=False)
         df_recos.to_excel(writer, sheet_name="Recommandations", index=False)
         df_avis.to_excel(writer, sheet_name="Avis_Redige", index=False)
@@ -1198,8 +1303,8 @@ def render_vue_dossiers() -> None:
     bloc_fiabilite_domaine(
         titre="Portefeuille et seuil de référence (65 / 100)",
         sources="Données de base des dossiers (typologie, code NAF, montant), réglages d'audit et évaluations enregistrées.",
-        criteres="Score ajusté sur 100, écart au seuil de 65/100 et respect des conditions cumulatives de statut.",
-        modulation="Le tableau reflète les réglages et arbitrages propres à chaque dossier ; un score supérieur ou égal à 65/100 n'emporte pas un statut « Positif » plein si un Red Flag ou une condition bloquante reste ouverte.",
+        criteres="Note ajustée sur 100, écart au seuil de 65/100 et respect des conditions cumulatives de statut.",
+        modulation="Le tableau reflète les réglages et arbitrages propres à chaque dossier ; une note supérieure ou égale à 65/100 n'emporte pas un statut « Positif » plein si un Red Flag ou une condition bloquante reste ouverte.",
         expanded=True,
     )
 
@@ -1210,7 +1315,7 @@ def render_vue_dossiers() -> None:
             "Dossier": d["nom_cible"],
             "Typologie": d["typologie"],
             "Code NAF": d["code_naf"],
-            "Score ajusté (/100)": bilan["score_ajuste"],
+            "Note ajustée (/100)": bilan["score_ajuste"],
             "Seuil positif": SEUIL_POSITIF,
             "Écart vs 65": bilan["ecart_seuil"],
             "Statut": bilan["statut"],
@@ -1242,7 +1347,6 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
         "5. Synthèse, Radar & Avis",
     ])
 
-    # --- DOMAINE 1 : MARCHÉ / TERRITOIRE ---
     with tab1:
         bloc_fiabilite_domaine(
             titre="1. Marché ou territoire (INSEE, DARES, DREES, Céreq, France Compétences)",
@@ -1318,13 +1422,12 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             key=f"rm_{dossier['id']}",
         )
 
-    # --- DOMAINE 2 : PREUVES & DÉCOTE CA ---
     with tab2:
         bloc_fiabilite_domaine(
             titre="2. Pièces probantes formelles vs déclaratif & Décote d'activité (%)",
             sources="Pièces probantes cochées et datées du dossier, réponses d'entretien (Q-01, Q-03, Q-05, Q-06), code NAF et typologie.",
             criteres="Présence et date des pièces probantes face aux affirmations déclaratives, part d'engagements fermes et maîtrise de la décote CA (%).",
-            modulation="Cochez et datez chaque pièce reçue pour confronter le formel au déclaratif ; moduler ou modérer ensuite la décote (%) et sa justification.",
+            modulation="Cochez et datez chaque pièce reçue pour confronter le formel au déclaratif ; modulez ou modérez ensuite la décote (%) et sa justification.",
             expanded=True,
         )
 
@@ -1384,7 +1487,6 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             key=f"jd_{dossier['id']}",
         )
 
-    # --- DOMAINE 3 : DEUX SUJETS DISTINCTS (IA + FALAISE BUDGÉTAIRE) ---
     with tab3:
         bloc_fiabilite_domaine(
             titre="3. Deux volets distincts : Exposition IA et Falaise budgétaire / Soutenabilité",
@@ -1464,7 +1566,6 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
                     key=f"jfe_{dossier['id']}",
                 )
 
-    # --- DOMAINE 4 : ALERTES & ARBITRAGE (LECTURE CLAIRE PAR QUESTION) ---
     with tab4:
         bloc_fiabilite_domaine(
             titre="4. Lecture question par question, Red Flags & Arbitrage",
@@ -1509,13 +1610,12 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             key=f"cs_{dossier['id']}",
         )
 
-    # --- DOMAINE 5 : SYNTHÈSE, TOILE D'ARAIGNÉE & AVIS RÉDIGÉ ---
     with tab5:
         bilan = evaluer_dossier_complet(dossier)
         bloc_fiabilite_domaine(
-            titre="5. Synthèse, Toile d'araignée, Points forts/faibles, Red Flags & Avis rédigé",
-            sources="Consolidation de la note face au seuil de 65/100, des axes de la toile d'araignée, des pièces, des volets IA/falaise et des Red Flags.",
-            criteres="Atteinte du seuil de 65/100 et conditions cumulatives, équilibre des axes du radar, clarté des points forts/faibles, des Red Flags et des conséquences si non suivies.",
+            titre="5. Synthèse, Toile d'araignée, Diagnostic marché/offre, Red Flags & Avis rédigé",
+            sources="Consolidation de la note face au seuil de 65/100, des axes de la toile d'araignée, des 7 leviers opérationnels, des Red Flags et des recommandations.",
+            criteres="Atteinte du seuil de 65/100 et conditions cumulatives, lecture cohérente du radar, clarté des points forts/faibles, des Red Flags et des conséquences si non suivies.",
             modulation="L'avis rédigé en prose est généré à partir de ces éléments et reste entièrement modifiable avant téléchargement (.md ou .xlsx).",
             expanded=False,
         )
@@ -1546,13 +1646,14 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             st.markdown(f"- {icone} **{cond['libelle']}** — {cond['detail']}")
 
         st.divider()
-        col_rad, col_synth = st.columns([1, 1])
+        col_rad, col_synth = st.columns([1.15, 1])
 
         with col_rad:
             st.subheader("Toile d'araignée — Profil vs seuil (65/100)")
             render_toile_araignee(bilan["radar"], dossier["nom_cible"])
             for axe, val in zip(bilan["radar"]["axes"], bilan["radar"]["valeurs_profil"]):
-                st.caption(f"• {axe} : **{val:.0f} / 100**")
+                ecart_axe = val - SEUIL_POSITIF
+                st.caption(f"• {axe} : **{val:.0f} / 100** ({ecart_axe:+.0f} vs seuil 65)")
 
         with col_synth:
             st.subheader("Points forts, points faibles & Red Flags")
@@ -1569,6 +1670,11 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
                 st.markdown(f"- 🚩 {rf}")
 
         st.divider()
+        st.subheader("Diagnostic opérationnel (secteur, CA, perspectives, concurrence, clients, prix, offre)")
+        for item in bilan["diagnostic_7_leviers"]:
+            st.markdown(f"- **{item['levier']} :** {item['diagnostic']}")
+
+        st.divider()
         st.subheader("Recommandations et conséquences si non suivies")
         for rec in bilan["recommandations"]:
             st.markdown(
@@ -1580,9 +1686,9 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
         st.divider()
         st.subheader("Avis d'audit rédigé (modifiable avant export)")
         avis_edite = st.text_area(
-            "Avis complet en prose (note, toile d'araignée, points forts, points faibles, Red Flags et recommandations)",
+            "Avis complet en prose (note, toile d'araignée, diagnostic marché/offre, points forts, points faibles, Red Flags et recommandations)",
             value=bilan["avis_redige"],
-            height=300,
+            height=320,
             key=f"av_{dossier['id']}",
         )
         bilan_export = dict(bilan)
