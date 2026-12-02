@@ -68,6 +68,41 @@ QUESTIONS_ENTRETIEN: List[Dict[str, str]] = [
     },
 ]
 
+MOTS_PRUDENCE: List[str] = [
+    "retard",
+    "incertain",
+    "dépendance",
+    "concentration",
+    "perte",
+    "baisse",
+    "attente",
+    "risque",
+    "falaise",
+    "tension",
+    "fragile",
+    "manque",
+    "concurrence",
+    "automatis",
+    "obsolesc",
+]
+
+MOTS_SOLIDITE: List[str] = [
+    "signé",
+    "ferme",
+    "récurrent",
+    "contrat",
+    "acompte",
+    "garanti",
+    "sécurisé",
+    "ancrage",
+    "local",
+    "terrain",
+    "humain",
+    "sur-mesure",
+    "marge",
+    "rentable",
+]
+
 
 def get_secret_or_env(key: str) -> str:
     """Récupère un secret depuis st.secrets puis depuis les variables d'environnement."""
@@ -106,45 +141,112 @@ def bloc_fiabilite_domaine(
         st.markdown(f"**Modulation de la note / du curseur :** {modulation}")
 
 
-def suggerer_pourcentages_initiaux(dossier: Dict[str, Any]) -> Dict[str, float]:
-    """Calcule une suggestion initiale de décote CA (%) et d'exposition IA (%) selon base + questionnaire."""
+def analyser_signaux_questionnaire(dossier: Dict[str, Any]) -> Dict[str, Any]:
+    """Détecte de manière transparente les signaux de prudence et de solidité dans Q-01 à Q-10."""
+    entretiens: Dict[str, str] = dossier.get("entretiens") or {}
+    signaux_detail: List[Dict[str, str]] = []
+    nb_prudence = 0
+    nb_solidite = 0
+    nb_vides = 0
+
+    for q in QUESTIONS_ENTRETIEN:
+        code = q["code"]
+        theme = q["theme"]
+        texte = str(entretiens.get(code) or "").strip()
+        if not texte:
+            nb_vides += 1
+            continue
+
+        texte_low = texte.lower()
+        prudences_trouvees = [m for m in MOTS_PRUDENCE if m in texte_low]
+        solidites_trouvees = [m for m in MOTS_SOLIDITE if m in texte_low]
+
+        if prudences_trouvees:
+            nb_prudence += len(prudences_trouvees)
+        if solidites_trouvees:
+            nb_solidite += len(solidites_trouvees)
+
+        if prudences_trouvees and solidites_trouvees:
+            orientation = "Mixte (prudence & solidité)"
+        elif prudences_trouvees:
+            orientation = "Signal de prudence"
+        elif solidites_trouvees:
+            orientation = "Signal de solidité"
+        else:
+            orientation = "Note factuelle sans mot-clé d'alerte"
+
+        signaux_detail.append({
+            "code": code,
+            "theme": theme,
+            "orientation": orientation,
+            "indices_prudence": ", ".join(prudences_trouvees) if prudences_trouvees else "—",
+            "indices_solidite": ", ".join(solidites_trouvees) if solidites_trouvees else "—",
+        })
+
+    return {
+        "signaux_detail": signaux_detail,
+        "nb_prudence": nb_prudence,
+        "nb_solidite": nb_solidite,
+        "nb_vides": nb_vides,
+    }
+
+
+def suggerer_pourcentages_initiaux(dossier: Dict[str, Any]) -> Dict[str, Any]:
+    """Calcule une suggestion initiale de décote CA (%) et d'exposition IA (%) et détaille la construction."""
     typo = str(dossier.get("typologie", "PME")).upper().strip()
     naf = str(dossier.get("code_naf", "")).upper().strip()
     entretiens: Dict[str, str] = dossier.get("entretiens") or {}
-    texte_q = " ".join(str(v) for v in entretiens.values()).lower()
+    analyse_q = analyser_signaux_questionnaire(dossier)
 
-    decote_suggeree = 10.0 if typo == "PME" else 8.0
-    ia_suggere = 10.0
+    base_decote = 10.0 if typo == "PME" else 8.0
+    base_ia = 10.0
 
+    delta_naf_decote = 0.0
+    delta_naf_ia = 0.0
     prefix_naf = "".join(ch for ch in naf if ch.isdigit())[:2]
     if prefix_naf in {"58", "62", "63", "70", "72", "73", "85"}:
-        ia_suggere += 8.0
+        delta_naf_ia += 8.0
     elif prefix_naf in {"45", "46", "47", "55", "56", "86", "87", "88"}:
-        ia_suggere += 2.0
-        decote_suggeree += 2.0
+        delta_naf_ia += 2.0
+        delta_naf_decote += 2.0
 
-    mots_risque_ca = ["retard", "incertain", "dépendance", "concentration", "perte", "baisse", "attente"]
-    mots_securite_ca = ["signé", "ferme", "récurrent", "contrat", "acompte", "garanti"]
-    if any(m in texte_q for m in mots_risque_ca):
-        decote_suggeree += 5.0
-    if any(m in texte_q for m in mots_securite_ca):
-        decote_suggeree -= 2.0
+    texte_q = " ".join(str(v) for v in entretiens.values()).lower()
+    texte_q04 = str(entretiens.get("Q-04") or "").lower()
 
-    mots_risque_ia = ["automatis", "ia", "intelligence artificielle", "concurrence", "obsolesc", "copier"]
-    mots_maitrise_ia = ["terrain", "humain", "présentiel", "sur-mesure", "propriétaire"]
-    if any(m in texte_q for m in mots_risque_ia):
-        ia_suggere += 4.0
-    if any(m in texte_q for m in mots_maitrise_ia):
-        ia_suggere -= 2.0
+    delta_q_decote = 0.0
+    if analyse_q["nb_prudence"] > 0:
+        delta_q_decote += min(8.0, float(analyse_q["nb_prudence"]) * 2.5)
+    if analyse_q["nb_solidite"] > 0:
+        delta_q_decote -= min(4.0, float(analyse_q["nb_solidite"]) * 1.5)
 
+    delta_q_ia = 0.0
+    if any(m in texte_q04 or m in texte_q for m in ["automatis", "ia", "intelligence artificielle", "obsolesc", "copier"]):
+        delta_q_ia += 4.0
+    if any(m in texte_q04 or m in texte_q for m in ["terrain", "humain", "présentiel", "sur-mesure"]):
+        delta_q_ia -= 2.0
+
+    delta_preuves_decote = 0.0
     if not bool(dossier.get("preuves_validees", True)):
-        decote_suggeree += 5.0
+        delta_preuves_decote += 5.0
     if typo == "ESS" and bool(dossier.get("falaise_budgetaire_active", False)):
-        decote_suggeree += 5.0
+        delta_preuves_decote += 5.0
+
+    decote_suggeree = round(max(0.0, min(40.0, base_decote + delta_naf_decote + delta_q_decote + delta_preuves_decote)), 1)
+    ia_suggeree = round(max(0.0, min(40.0, base_ia + delta_naf_ia + delta_q_ia)), 1)
 
     return {
-        "decote_ca_suggeree": round(max(0.0, min(40.0, decote_suggeree)), 1),
-        "stress_ia_suggere": round(max(0.0, min(40.0, ia_suggere)), 1),
+        "decote_ca_suggeree": decote_suggeree,
+        "stress_ia_suggere": ia_suggeree,
+        "decomposition_decote": (
+            f"Base {typo} ({base_decote:.0f} %) + NAF ({delta_naf_decote:+.0f} %) "
+            f"+ Questionnaire Q-01..Q-10 ({delta_q_decote:+.1f} %) + Preuves/ESS ({delta_preuves_decote:+.0f} %) "
+            f"= {decote_suggeree:.1f} %"
+        ),
+        "decomposition_ia": (
+            f"Base ({base_ia:.0f} %) + NAF ({delta_naf_ia:+.0f} %) "
+            f"+ Questionnaire Q-04/entretien ({delta_q_ia:+.1f} %) = {ia_suggeree:.1f} %"
+        ),
+        "analyse_q": analyse_q,
     }
 
 
@@ -161,7 +263,7 @@ def texte_par_defaut_curseur(
     if abs(ecart) < 0.05:
         return (
             f"Retenu à {valeur_actuelle:.0f} %, en ligne avec la suggestion initiale ({valeur_suggeree:.0f} %) "
-            f"issue du profil {typo} (NAF {naf}), des éléments d'entretien et des pièces du dossier."
+            f"issue du profil {typo} (NAF {naf}), des signaux du questionnaire et des pièces du dossier."
         )
     if ecart > 0:
         return (
@@ -209,8 +311,8 @@ def default_dossiers() -> List[Dict[str, Any]]:
                 "Vérifier l'embauche prévue au premier semestre et suivre trimestriellement la marge brute."
             ),
             "entretiens": {
-                "Q-01": "Commandes fermes couvrant 65 % du prévisionnel annuel.",
-                "Q-04": "L'IA accélère la rédaction des notes techniques mais ne remplace pas la visite site.",
+                "Q-01": "Commandes fermes signées couvrant 65 % du prévisionnel annuel.",
+                "Q-04": "L'IA accélère la rédaction des notes techniques sur-mesure mais ne remplace pas la visite terrain.",
             },
         },
         {
@@ -244,7 +346,8 @@ def default_dossiers() -> List[Dict[str, Any]]:
                 "validation définitive."
             ),
             "entretiens": {
-                "Q-07": "Renouvellement de convention engagé, décision attendue sous deux mois.",
+                "Q-07": "Renouvellement de convention en attente, risque de falaise si retard.",
+                "Q-08": "Fort ancrage local et utilité sociale reconnue sur le territoire.",
             },
         },
     ]
@@ -282,6 +385,7 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
 
     justif_decote = str(dossier.get("justif_decote_ca", "")).strip()
     justif_ia = str(dossier.get("justif_stress_ia", "")).strip()
+    analyse_q = analyser_signaux_questionnaire(dossier)
 
     if typologie == "ESS":
         condition_typologie_ok = not falaise_ess
@@ -458,12 +562,17 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         + "."
     )
 
+    signaux_resume = (
+        f"L'analyse des réponses d'entretien (Q-01 à Q-10) relève {analyse_q['nb_prudence']} indice(s) de prudence "
+        f"et {analyse_q['nb_solidite']} indice(s) de solidité."
+    )
+
     resume_marche = str(dossier.get("resume_marche_ia", "")).strip() or (
         f"L'analyse {typologie} intègre les réglages suivants : {detail_curseurs}"
     )
     resume_preuves = str(dossier.get("resume_preuves_entretien", "")).strip() or (
         f"Pièce de référence datée du {dossier.get('preuve_date', 'N/A')} : {dossier.get('preuve_description', 'Non renseignée')}. "
-        f"{detail_curseurs}"
+        f"{signaux_resume} {detail_curseurs}"
     )
     condition_suite = str(dossier.get("condition_suite", "")).strip() or (
         "Conduire les actions recommandées et vérifier leur exécution lors du prochain point d'étape."
@@ -477,7 +586,7 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         f"2. Lecture du marché, du territoire et de l'exposition IA\n"
         f"{resume_marche} {detail_curseurs}\n\n"
         f"3. Preuves, entretien et zones de risques\n"
-        f"{resume_preuves} Sur le plan des risques, l'analyse met en évidence : {risques_prose}.\n\n"
+        f"{resume_preuves} {signaux_resume} Sur le plan des risques, l'analyse met en évidence : {risques_prose}.\n\n"
         f"4. Recommandations, conséquences en cas de non-suivi et suite\n"
         f"{recos_prose} Prochaine étape : {condition_suite}"
     )
@@ -491,6 +600,7 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         "zones_risques": zones_risques,
         "recommandations": recommandations,
         "note_synthese": note_synthese,
+        "analyse_q": analyse_q,
     }
 
 
@@ -580,15 +690,20 @@ def build_excel_export(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> bytes:
         "Justification décote CA": dossier.get("justif_decote_ca", ""),
         "Stress IA (%)": dossier["stress_ia_pct"],
         "Justification stress IA": dossier.get("justif_stress_ia", ""),
+        "Indices prudence Q-01..Q-10": bilan["analyse_q"]["nb_prudence"],
+        "Indices solidité Q-01..Q-10": bilan["analyse_q"]["nb_solidite"],
         "Alertes bloquantes": dossier["nb_alertes_bloquantes"],
         "Points mineurs": dossier["nb_points_mineurs"],
     }])
+    df_signaux = pd.DataFrame(bilan["analyse_q"]["signaux_detail"])
     df_risques = pd.DataFrame(bilan["zones_risques"])
     df_recos = pd.DataFrame(bilan["recommandations"])
     df_note = pd.DataFrame([{"Note de synthèse rédigée": bilan["note_synthese"]}])
 
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         df_synthese.to_excel(writer, sheet_name="Synthese_Score", index=False)
+        if not df_signaux.empty:
+            df_signaux.to_excel(writer, sheet_name="Signaux_Entretien", index=False)
         df_risques.to_excel(writer, sheet_name="Zones_de_Risques", index=False)
         df_recos.to_excel(writer, sheet_name="Recommandations", index=False)
         df_note.to_excel(writer, sheet_name="Note_Redigee", index=False)
@@ -693,7 +808,7 @@ def render_sidebar() -> str:
 
 
 def render_vue_questionnaire(dossier: Dict[str, Any]) -> None:
-    """Affiche le questionnaire dirigeant (Q-01 à Q-10)."""
+    """Affiche le questionnaire dirigeant (Q-01 à Q-10) et les signaux détectés en temps réel."""
     st.title(f"Questionnaire Dirigeant — {dossier['nom_cible']}")
     bloc_fiabilite_domaine(
         titre="Entretien dirigeant (Q-01 à Q-10)",
@@ -713,6 +828,25 @@ def render_vue_questionnaire(dossier: Dict[str, Any]) -> None:
             key=f"q_{dossier['id']}_{code}",
             height=75,
         )
+
+    dossier_temp = dict(dossier)
+    dossier_temp["entretiens"] = reponses
+    analyse_q = analyser_signaux_questionnaire(dossier_temp)
+
+    st.divider()
+    st.subheader("Signaux détectés dans les réponses (lecture transparente)")
+    m1, m2, m3 = st.columns(3)
+    with m1:
+        st.metric("Indices de prudence", str(analyse_q["nb_prudence"]))
+    with m2:
+        st.metric("Indices de solidité", str(analyse_q["nb_solidite"]))
+    with m3:
+        st.metric("Questions non renseignées", str(analyse_q["nb_vides"]))
+
+    if analyse_q["signaux_detail"]:
+        st.dataframe(pd.DataFrame(analyse_q["signaux_detail"]), use_container_width=True)
+    else:
+        st.info("Aucune réponse saisie pour le moment.")
 
     if st.button("Enregistrer les notes d'entretien"):
         dossier["entretiens"] = reponses
@@ -748,9 +882,10 @@ def render_vue_dossiers() -> None:
 
 
 def render_vue_audit(dossier: Dict[str, Any]) -> None:
-    """Affiche les 5 domaines d'audit avec sources, critères, modulation libre et synthèse complète."""
+    """Affiche les 5 domaines d'audit avec sources, critères, signaux Q-01..Q-10, modulation libre et synthèse."""
     typo = dossier["typologie"]
     suggestions = suggerer_pourcentages_initiaux(dossier)
+    analyse_q = suggestions["analyse_q"]
 
     st.title(f"Audit Marché & IA — {dossier['nom_cible']} ({typo})")
     st.caption(
@@ -802,9 +937,16 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             titre="2. Preuves datées & décote d'activité (%)",
             sources="Pièces justificatives datées de la cible (comptes, budgets, contrats signés, conventions, factures ou acomptes), réponses d'entretien (Q-01, Q-03, Q-05, Q-06), code NAF et typologie.",
             criteres="Valeur probante et date des pièces, part des engagements fermes face aux promesses, concentration clients/financeurs et tenue des marges.",
-            modulation="Ce n'est pas une moyenne automatique : l'outil calcule une suggestion initiale à partir du profil, du NAF, du questionnaire et des preuves (majore si preuves absentes ou signaux de risque), puis l'auditeur module ou modère librement le curseur et rédige sa justification juste en dessous.",
+            modulation="Ce n'est pas une moyenne automatique : l'outil calcule une suggestion initiale à partir du profil, du NAF, des signaux du questionnaire et des preuves, puis l'auditeur module ou modère librement le curseur et rédige sa justification juste en dessous.",
             expanded=True,
         )
+        st.caption(f"Construction de la suggestion : {suggestions['decomposition_decote']}")
+        if analyse_q["signaux_detail"]:
+            st.caption(
+                f"Signaux entretien détectés : {analyse_q['nb_prudence']} indice(s) de prudence, "
+                f"{analyse_q['nb_solidite']} indice(s) de solidité."
+            )
+
         dossier["preuves_validees"] = st.checkbox(
             "Socle de preuves datées et cohérence avec l'entretien validés",
             value=bool(dossier.get("preuves_validees", True)),
@@ -846,6 +988,8 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             modulation="L'outil place une suggestion initiale selon le code NAF et l'entretien ; face à une contradiction entre le discours du dirigeant et la réalité sectorielle ou financière, la prudence guide le repère initial mais l'auditeur ajuste librement le curseur, coche ou non l'alerte ESS et explique son choix sous le curseur.",
             expanded=True,
         )
+        st.caption(f"Construction de la suggestion IA : {suggestions['decomposition_ia']}")
+
         sug_ia = suggestions["stress_ia_suggere"]
         if st.button(f"Replacer le curseur IA sur la suggestion auto ({sug_ia:.0f} %)", key="reset_ia"):
             dossier["stress_ia_pct"] = sug_ia
@@ -877,11 +1021,15 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
     with tab4:
         bloc_fiabilite_domaine(
             titre="4. Alertes bloquantes, points mineurs & arbitrage",
-            sources="Écarts relevés entre le déclaratif de l'entretien, le repère sectoriel/marché et les pièces datées, ainsi que les points de vigilance juridiques, financiers ou opérationnels constatés en audit.",
+            sources="Écarts relevés entre le déclaratif de l'entretien (et ses signaux Q-01 à Q-10), le repère sectoriel/marché et les pièces datées, ainsi que les points de vigilance juridiques, financiers ou opérationnels constatés en audit.",
             criteres="Gravité et caractère bloquant d'un écart (rupture potentielle, preuve manquante, contradiction non levée, dépendance non sécurisée) versus point mineur ou amélioration progressive.",
             modulation="Plutôt que d'être noyées dans une moyenne, les alertes bloquantes pénalisent directement le score ajusté et bloquent un statut « Positif » plein tant qu'elles ne sont pas levées ; l'auditeur classe chaque écart selon sa portée réelle.",
             expanded=True,
         )
+        if analyse_q["signaux_detail"]:
+            st.markdown("**Détail transparent des signaux relevés dans l'entretien :**")
+            st.dataframe(pd.DataFrame(analyse_q["signaux_detail"]), use_container_width=True)
+
         dossier["nb_alertes_bloquantes"] = st.number_input(
             "Nombre d'alertes bloquantes",
             min_value=0,
@@ -906,7 +1054,7 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
         bilan = evaluer_dossier_complet(dossier)
         bloc_fiabilite_domaine(
             titre="5. Synthèse face au seuil de 65/100, risques, recommandations et note",
-            sources="Consolidation du score ajusté, des 4 conditions cumulatives, des curseurs et justifications saisies par l'auditeur, des alertes et des commentaires de suivi.",
+            sources="Consolidation du score ajusté, des 4 conditions cumulatives, des curseurs et justifications saisies par l'auditeur, des signaux d'entretien, des alertes et des commentaires de suivi.",
             criteres="Atteinte du seuil de 65/100 et validation cumulative des conditions propres au dossier (`Positif`, `Positif sous condition`, `Vigilance / Non positif`, `Défavorable`), hiérarchie des risques et clarté des conséquences en cas de non-suivi.",
             modulation="La décision et les recommandations découlent des règles explicites et des réglages de l'auditeur, qui conserve la liberté de modifier le texte de la note de synthèse avant export en Markdown ou Excel.",
             expanded=False,
