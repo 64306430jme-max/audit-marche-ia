@@ -1,3 +1,4 @@
+import html
 import io
 import math
 import os
@@ -966,42 +967,13 @@ def evaluer_dossier_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def render_toile_araignee(radar: Dict[str, List[float]], nom_cible: str) -> None:
-    """Affiche une toile d'araignée claire et sans libellés coupés."""
+def build_radar_svg(radar: Dict[str, List[float]]) -> str:
+    """Génère le SVG de la toile d'araignée avec marges périphériques suffisantes pour éviter toute troncature."""
     axes = radar["axes"]
     valeurs = radar["valeurs_profil"]
     seuil = radar["seuil_reference"]
 
-    if go is not None:
-        fig = go.Figure()
-        fig.add_trace(
-            go.Scatterpolar(
-                r=valeurs + [valeurs[0]],
-                theta=axes + [axes[0]],
-                fill="toself",
-                name=nom_cible,
-            )
-        )
-        fig.add_trace(
-            go.Scatterpolar(
-                r=seuil + [seuil[0]],
-                theta=axes + [axes[0]],
-                fill="none",
-                name=f"Seuil positif ({SEUIL_POSITIF:.0f}/100)",
-                line=dict(dash="dash"),
-            )
-        )
-        fig.update_layout(
-            polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
-            showlegend=True,
-            height=400,
-            margin=dict(l=60, r=60, t=35, b=35),
-        )
-        st.plotly_chart(fig, use_container_width=True)
-        return
-
-    # SVG dimensionné avec marge périphérique large pour éviter tout rognage de texte
-    cx, cy, r_max = 260, 185, 105
+    cx, cy, r_max = 270, 190, 105
     n = len(axes)
     points_val: List[str] = []
     points_seuil: List[str] = []
@@ -1042,17 +1014,177 @@ def render_toile_araignee(radar: Dict[str, List[float]], nom_cible: str) -> None
         points_seuil.append(f"{sx:.1f},{sy:.1f}")
         elements_svg.append(
             f'<line x1="{cx}" y1="{cy}" x2="{ex:.1f}" y2="{ey:.1f}" stroke="#cbd5e1" stroke-width="1" />'
-            f'<text x="{lx:.1f}" y="{ly:.1f}" font-size="11" font-weight="600" text-anchor="{anchor}" fill="#1e293b">{axe} ({valeurs[i]:.0f})</text>'
+            f'<text x="{lx:.1f}" y="{ly:.1f}" font-size="11" font-weight="600" text-anchor="{anchor}" fill="#1e293b">{html.escape(axe)} ({valeurs[i]:.0f})</text>'
         )
 
-    svg_html = (
-        f'<svg viewBox="0 0 520 370" width="100%" height="360" xmlns="http://www.w3.org/2000/svg">'
+    return (
+        f'<svg viewBox="0 0 540 380" width="100%" height="365" xmlns="http://www.w3.org/2000/svg">'
         f'{"".join(elements_svg)}'
         f'<polygon points="{" ".join(points_seuil)}" fill="none" stroke="#d97706" stroke-width="1.6" stroke-dasharray="5,3" />'
         f'<polygon points="{" ".join(points_val)}" fill="rgba(37, 99, 235, 0.22)" stroke="#2563eb" stroke-width="2.2" />'
         f'</svg>'
     )
-    st.markdown(svg_html, unsafe_allow_html=True)
+
+
+def render_toile_araignee(radar: Dict[str, List[float]], nom_cible: str) -> None:
+    """Affiche la toile d'araignée (Plotly si disponible, sinon SVG calibré sans troncature)."""
+    if go is not None:
+        axes = radar["axes"]
+        valeurs = radar["valeurs_profil"]
+        seuil = radar["seuil_reference"]
+        fig = go.Figure()
+        fig.add_trace(
+            go.Scatterpolar(
+                r=valeurs + [valeurs[0]],
+                theta=axes + [axes[0]],
+                fill="toself",
+                name=nom_cible,
+            )
+        )
+        fig.add_trace(
+            go.Scatterpolar(
+                r=seuil + [seuil[0]],
+                theta=axes + [axes[0]],
+                fill="none",
+                name=f"Seuil positif ({SEUIL_POSITIF:.0f}/100)",
+                line=dict(dash="dash"),
+            )
+        )
+        fig.update_layout(
+            polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
+            showlegend=True,
+            height=400,
+            margin=dict(l=65, r=65, t=35, b=35),
+        )
+        st.plotly_chart(fig, use_container_width=True)
+        return
+
+    st.markdown(build_radar_svg(radar), unsafe_allow_html=True)
+
+
+def build_tbi_ru_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
+    """Génère un document TBI-RU qualitatif et imprimable (enregistrer en PDF depuis le navigateur)."""
+    nom = html.escape(str(dossier.get("nom_cible", "Dossier")))
+    typo = html.escape(str(dossier.get("typologie", "PME")))
+    naf = html.escape(str(dossier.get("code_naf", "")))
+    cp = html.escape(str(dossier.get("code_postal", "")))
+    montant = float(dossier.get("montant_ke", 0.0))
+
+    score = float(bilan["score_ajuste"])
+    ecart = float(bilan["ecart_seuil"])
+    statut = html.escape(str(bilan["statut"]))
+
+    couleur_statut = "#15803d" if bilan["niveau"] == "success" else ("#b45309" if bilan["niveau"] == "warning" else "#b91c1c")
+    fond_statut = "#f0fdf4" if bilan["niveau"] == "success" else ("#fffbeb" if bilan["niveau"] == "warning" else "#fef2f2")
+
+    conditions_html = "".join(
+        f"<li><strong>{'✔' if c['validee'] else '✘'} {html.escape(c['libelle'])}</strong> — {html.escape(c['detail'])}</li>"
+        for c in bilan["conditions_liste"]
+    )
+    leviers_html = "".join(
+        f"<tr><td class='col-levier'><strong>{html.escape(item['levier'])}</strong></td><td>{html.escape(item['diagnostic'])}</td></tr>"
+        for item in bilan["diagnostic_7_leviers"]
+    )
+    forts_html = "".join(f"<li>{html.escape(pf)}</li>" for pf in bilan["points_forts"])
+    faibles_html = "".join(f"<li>{html.escape(pfa)}</li>" for pfa in bilan["points_faibles"])
+    red_flags_html = "".join(f"<li>{html.escape(rf)}</li>" for rf in bilan["red_flags"])
+    recos_html = "".join(
+        f"<div class='reco-card'>"
+        f"<div class='reco-titre'>[{html.escape(rec['type'])}] {html.escape(rec['action'])}</div>"
+        f"<div class='reco-meta'><strong>Court terme :</strong> {html.escape(rec['court_terme'])}</div>"
+        f"<div class='reco-meta'><strong>En comité :</strong> {html.escape(rec['comite'])}</div>"
+        f"</div>"
+        for rec in bilan["recommandations"]
+    )
+    avis_html = "<br><br>".join(
+        html.escape(bloc).replace("\n", "<br>")
+        for bloc in str(bilan["avis_redige"]).split("\n\n")
+    )
+    radar_svg = build_radar_svg(bilan["radar"])
+
+    return f"""<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>TBI-RU Audit Marché &amp; IA — {nom}</title>
+<style>
+  @page {{ size: A4; margin: 14mm; }}
+  body {{ font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 24px; background: #ffffff; font-size: 12px; line-height: 1.45; }}
+  .header {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1e3a8a; padding-bottom: 14px; margin-bottom: 18px; }}
+  .brand {{ font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #1e3a8a; }}
+  h1 {{ margin: 4px 0 6px 0; font-size: 20px; color: #0f172a; }}
+  .meta {{ color: #475569; font-size: 12px; }}
+  .badge {{ background: {fond_statut}; color: {couleur_statut}; border: 1.5px solid {couleur_statut}; border-radius: 8px; padding: 10px 14px; text-align: right; min-width: 170px; }}
+  .score-big {{ font-size: 24px; font-weight: 800; line-height: 1.1; }}
+  .statut-txt {{ font-weight: 700; margin-top: 4px; font-size: 12px; }}
+  .grid-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }}
+  .box {{ border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 14px; background: #f8fafc; }}
+  .box h2 {{ margin: 0 0 8px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #1e3a8a; border-bottom: 1px solid #e2e8f0; padding-bottom: 5px; }}
+  ul {{ margin: 6px 0 0 18px; padding: 0; }}
+  li {{ margin-bottom: 5px; }}
+  table {{ width: 100%; border-collapse: collapse; margin-top: 6px; }}
+  th, td {{ border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical-align: top; }}
+  th {{ background: #e2e8f0; font-size: 11px; text-transform: uppercase; }}
+  .col-levier {{ width: 145px; white-space: nowrap; background: #f1f5f9; }}
+  .reco-card {{ border-left: 4px solid #1e3a8a; background: #f8fafc; padding: 8px 12px; margin-bottom: 8px; border-radius: 0 6px 6px 0; }}
+  .reco-titre {{ font-weight: 700; color: #0f172a; }}
+  .reco-meta {{ font-size: 11.5px; color: #334155; margin-top: 3px; }}
+  .avis-box {{ border: 1px solid #94a3b8; border-radius: 8px; padding: 14px; background: #ffffff; }}
+  .footer {{ margin-top: 18px; padding-top: 10px; border-top: 1px solid #e2e8f0; font-size: 10.5px; color: #64748b; display: flex; justify-content: space-between; }}
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="brand">Tableau de Bord de l'Investisseur à Renseignement Unique (TBI-RU) • Audit Marché &amp; IA</div>
+      <h1>{nom} <span style="font-weight:400; color:#475569;">({typo})</span></h1>
+      <div class="meta">Code NAF : <strong>{naf}</strong> • Code postal : <strong>{cp}</strong> • Opération : <strong>{montant:.0f} k€</strong> • Seuil positif : <strong>{SEUIL_POSITIF:.0f}/100</strong></div>
+    </div>
+    <div class="badge">
+      <div class="score-big">{score:.1f} / 100</div>
+      <div>Écart seuil : <strong>{ecart:+.1f} pt</strong></div>
+      <div class="statut-txt">{statut}</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="box">
+      <h2>Toile d'araignée &amp; conditions (seuil 65/100)</h2>
+      {radar_svg}
+      <ul>{conditions_html}</ul>
+    </div>
+    <div class="box">
+      <h2>Points forts, vigilance &amp; Red Flags</h2>
+      <div><strong>Points forts :</strong><ul>{forts_html}</ul></div>
+      <div style="margin-top:8px;"><strong>Points faibles :</strong><ul>{faibles_html}</ul></div>
+      <div style="margin-top:8px;"><strong>Red Flags :</strong><ul>{red_flags_html}</ul></div>
+    </div>
+  </div>
+
+  <div class="box" style="margin-bottom:16px; background:#ffffff;">
+    <h2>Diagnostic opérationnel (secteur, CA, perspectives, concurrence, clients, prix, offre)</h2>
+    <table>
+      <thead><tr><th>Levier</th><th>Appréciation d'audit</th></tr></thead>
+      <tbody>{leviers_html}</tbody>
+    </table>
+  </div>
+
+  <div class="box" style="margin-bottom:16px; background:#ffffff;">
+    <h2>Recommandations et conséquences en cas de non-suivi</h2>
+    {recos_html}
+  </div>
+
+  <div class="avis-box">
+    <h2 style="margin:0 0 8px 0; font-size:13px; text-transform:uppercase; color:#1e3a8a;">Avis d'audit rédigé</h2>
+    <div>{avis_html}</div>
+  </div>
+
+  <div class="footer">
+    <span>Document généré le {date.today().isoformat()}</span>
+    <span>Astuce : ouvrir le fichier HTML et faire Imprimer → Enregistrer au format PDF pour un rendu comité A4.</span>
+  </div>
+</body>
+</html>"""
 
 
 def load_dossiers_from_supabase(client: Any) -> Optional[List[Dict[str, Any]]]:
@@ -1616,7 +1748,7 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             titre="5. Synthèse, Toile d'araignée, Diagnostic marché/offre, Red Flags & Avis rédigé",
             sources="Consolidation de la note face au seuil de 65/100, des axes de la toile d'araignée, des 7 leviers opérationnels, des Red Flags et des recommandations.",
             criteres="Atteinte du seuil de 65/100 et conditions cumulatives, lecture cohérente du radar, clarté des points forts/faibles, des Red Flags et des conséquences si non suivies.",
-            modulation="L'avis rédigé en prose est généré à partir de ces éléments et reste entièrement modifiable avant téléchargement (.md ou .xlsx).",
+            modulation="L'avis rédigé en prose est généré à partir de ces éléments et reste entièrement modifiable avant téléchargement (.md, .xlsx ou TBI-RU .html).",
             expanded=False,
         )
 
@@ -1694,7 +1826,7 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
         bilan_export = dict(bilan)
         bilan_export["avis_redige"] = avis_edite
 
-        col_b1, col_b2, col_b3 = st.columns(3)
+        col_b1, col_b2, col_b3, col_b4 = st.columns(4)
         with col_b1:
             st.download_button(
                 label="Télécharger l'avis (.md)",
@@ -1710,6 +1842,13 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )
         with col_b3:
+            st.download_button(
+                label="Télécharger TBI-RU (.html)",
+                data=build_tbi_ru_html(dossier, bilan_export).encode("utf-8"),
+                file_name=f"TBI_RU_{dossier['nom_cible'].lower().replace(' ', '_')}.html",
+                mime="text/html",
+            )
+        with col_b4:
             if st.button("Sauvegarder dans Supabase", key=f"sb_save_{dossier['id']}"):
                 sb = init_supabase_client()
                 if save_dossier_to_supabase(sb, dossier, bilan_export):
