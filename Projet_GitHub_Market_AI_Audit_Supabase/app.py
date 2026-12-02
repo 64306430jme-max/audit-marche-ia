@@ -92,12 +92,18 @@ def init_supabase_client() -> Optional[Any]:
         return None
 
 
-def repere_pedagogique(titre: str, objectif: str, mesure: str, vigilance: str, expanded: bool = False) -> None:
-    """Affiche un encadré méthodologique court et lisible."""
-    with st.expander(f"Repère méthodologique — {titre}", expanded=expanded):
-        st.markdown(f"**À quoi sert cette étape :** {objectif}")
-        st.markdown(f"**Ce que l'outil mesure :** {mesure}")
-        st.markdown(f"**Ce qu'il faut surveiller :** {vigilance}")
+def bloc_fiabilite_domaine(
+    titre: str,
+    sources: str,
+    criteres: str,
+    modulation: str,
+    expanded: bool = True,
+) -> None:
+    """Affiche les sources, critères d'évaluation et règles de modulation propres à un domaine."""
+    with st.expander(f"Fiabilité méthodologique — {titre}", expanded=expanded):
+        st.markdown(f"**Sources d'information :** {sources}")
+        st.markdown(f"**Critères d'évaluation :** {criteres}")
+        st.markdown(f"**Modulation de la note / du curseur :** {modulation}")
 
 
 def suggerer_pourcentages_initiaux(dossier: Dict[str, Any]) -> Dict[str, float]:
@@ -110,7 +116,6 @@ def suggerer_pourcentages_initiaux(dossier: Dict[str, Any]) -> Dict[str, float]:
     decote_suggeree = 10.0 if typo == "PME" else 8.0
     ia_suggere = 10.0
 
-    # Repères sectoriels simples sur les 2 premiers chiffres du code NAF
     prefix_naf = "".join(ch for ch in naf if ch.isdigit())[:2]
     if prefix_naf in {"58", "62", "63", "70", "72", "73", "85"}:
         ia_suggere += 8.0
@@ -118,7 +123,6 @@ def suggerer_pourcentages_initiaux(dossier: Dict[str, Any]) -> Dict[str, float]:
         ia_suggere += 2.0
         decote_suggeree += 2.0
 
-    # Modulation selon les réponses du questionnaire
     mots_risque_ca = ["retard", "incertain", "dépendance", "concentration", "perte", "baisse", "attente"]
     mots_securite_ca = ["signé", "ferme", "récurrent", "contrat", "acompte", "garanti"]
     if any(m in texte_q for m in mots_risque_ca):
@@ -155,21 +159,19 @@ def texte_par_defaut_curseur(
     naf = dossier.get("code_naf", "N/A")
     typo = dossier.get("typologie", "PME")
     if abs(ecart) < 0.05:
-        nuance = (
+        return (
             f"Retenu à {valeur_actuelle:.0f} %, en ligne avec la suggestion initiale ({valeur_suggeree:.0f} %) "
-            f"issue du profil {typo} (NAF {naf}) et des éléments du questionnaire."
+            f"issue du profil {typo} (NAF {naf}), des éléments d'entretien et des pièces du dossier."
         )
-    elif ecart > 0:
-        nuance = (
+    if ecart > 0:
+        return (
             f"Porté à {valeur_actuelle:.0f} % (+{ecart:.0f} pt par rapport à la suggestion initiale de "
-            f"{valeur_suggeree:.0f} %) pour refléter une prudence accrue sur {nom_curseur}."
+            f"{valeur_suggeree:.0f} %) pour refléter une prudence accrue sur {nom_curseur} face aux constats du dossier."
         )
-    else:
-        nuance = (
-            f"Modéré à {valeur_actuelle:.0f} % ({ecart:.0f} pt par rapport à la suggestion initiale de "
-            f"{valeur_suggeree:.0f} %) au vu des éléments rassurants constatés sur {nom_curseur}."
-        )
-    return nuance
+    return (
+        f"Modéré à {valeur_actuelle:.0f} % ({ecart:.0f} pt par rapport à la suggestion initiale de "
+        f"{valeur_suggeree:.0f} %) au vu des éléments rassurants et vérifiés sur {nom_curseur}."
+    )
 
 
 def default_dossiers() -> List[Dict[str, Any]]:
@@ -691,13 +693,13 @@ def render_sidebar() -> str:
 
 
 def render_vue_questionnaire(dossier: Dict[str, Any]) -> None:
-    """Affiche le questionnaire dirigeant (Q-01 à Q-10) avec repère pédagogique."""
+    """Affiche le questionnaire dirigeant (Q-01 à Q-10)."""
     st.title(f"Questionnaire Dirigeant — {dossier['nom_cible']}")
-    repere_pedagogique(
+    bloc_fiabilite_domaine(
         titre="Entretien dirigeant (Q-01 à Q-10)",
-        objectif="Recueillir les éléments déclaratifs du dirigeant ou responsable pour alimenter l'analyse et la confronter aux preuves datées.",
-        mesure="Les réponses clés par thème, qui aident à calibrer les suggestions de pourcentage et à vérifier la cohérence globale.",
-        vigilance="Une déclaration reste à corroborer par des pièces datées ; vous pouvez moduler librement chaque pourcentage et chaque texte.",
+        sources="Entretien structuré avec le dirigeant ou le responsable de la structure, mis en regard des données du dossier et des pièces recueillies.",
+        criteres="Précision des faits déclarés, réalisme des engagements commerciaux ou financiers, et cohérence avec les réponses voisines.",
+        modulation="Les réponses alimentent la suggestion initiale de pourcentage (prudence si retard/incertitude/concentration ; modération si récurrence/contrats/ancrage local), mais ne remplacent jamais les preuves datées ; l'auditeur garde la main sur les réglages finaux.",
         expanded=True,
     )
 
@@ -720,11 +722,11 @@ def render_vue_questionnaire(dossier: Dict[str, Any]) -> None:
 def render_vue_dossiers() -> None:
     """Affiche le tableau récapitulatif des dossiers et leur position face au seuil de 65/100."""
     st.title("Portefeuille des dossiers d'audit")
-    repere_pedagogique(
-        titre="Lecture du portefeuille",
-        objectif="Comparer rapidement les dossiers instruits face au seuil positif commun de 65/100.",
-        mesure="Le score ajusté sur 100, l'écart au seuil de 65/100 et le statut conditionnel.",
-        vigilance="Un score égal ou supérieur à 65/100 reste « Positif sous condition » ou « Vigilance » si une condition n'est pas remplie.",
+    bloc_fiabilite_domaine(
+        titre="Portefeuille et seuil de référence (65 / 100)",
+        sources="Données de base des dossiers (typologie, code NAF, montant), réglages d'audit et évaluations enregistrées.",
+        criteres="Score ajusté sur 100, écart au seuil de 65/100 et respect des conditions cumulatives de statut.",
+        modulation="Le tableau reflète les réglages et arbitrages propres à chaque dossier ; un score supérieur ou égal à 65/100 n'emporte pas un statut « Positif » plein si une condition bloquante reste ouverte.",
         expanded=True,
     )
 
@@ -746,7 +748,7 @@ def render_vue_dossiers() -> None:
 
 
 def render_vue_audit(dossier: Dict[str, Any]) -> None:
-    """Affiche les 5 onglets d'audit PME / ESS avec suggestion auto, modulation libre et texte éditable."""
+    """Affiche les 5 domaines d'audit avec sources, critères, modulation libre et synthèse complète."""
     typo = dossier["typologie"]
     suggestions = suggerer_pourcentages_initiaux(dossier)
 
@@ -766,11 +768,11 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
     ])
 
     with tab1:
-        repere_pedagogique(
-            titre="Données de base, marché ou territoire",
-            objectif="Affiner l'identité du dossier (typologie, code NAF, zone) et poser le score brut initial.",
-            mesure="Le score brut de départ et les repères sectoriels associés au code NAF.",
-            vigilance="Vous pouvez modifier le code NAF ou la typologie à tout moment, puis moduler les curseurs dans les onglets suivants.",
+        bloc_fiabilite_domaine(
+            titre="1. Marché ou territoire",
+            sources="Repères sectoriels liés au code NAF et données statistiques/territoriales (INSEE, DARES, DREES, Céreq, France Compétences ou benchmarks sectoriels), croisés avec la typologie (PME ou ESS) et l'entretien (Q-01, Q-02, Q-08).",
+            criteres="Réalité de la demande sur la zone, intensité concurrentielle, barrières à l'entrée (agréments, normes, modèles) et cohérence de la trajectoire visée ou de l'ancrage local.",
+            modulation="Le code NAF fixe le repère sectoriel de départ et la typologie ajuste la lecture (marché/marges pour une PME ; utilité sociale/territoire pour l'ESS). En cas de contradiction entre un discours optimiste et la réalité du secteur, l'auditeur garde la main sur le score brut et justifie son choix.",
             expanded=True,
         )
         c_a, c_b = st.columns(2)
@@ -796,11 +798,11 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
         )
 
     with tab2:
-        repere_pedagogique(
-            titre="Preuves datées & décote d'activité (%)",
-            objectif="Partir d'une décote suggérée automatiquement puis la moduler ou la modérer librement avec explication.",
-            mesure="La validation des preuves datées et le pourcentage de décote d'activité retenu.",
-            vigilance="Vous gardez la main sur le curseur et sur le texte explicatif juste en dessous.",
+        bloc_fiabilite_domaine(
+            titre="2. Preuves datées & décote d'activité (%)",
+            sources="Pièces justificatives datées de la cible (comptes, budgets, contrats signés, conventions, factures ou acomptes), réponses d'entretien (Q-01, Q-03, Q-05, Q-06), code NAF et typologie.",
+            criteres="Valeur probante et date des pièces, part des engagements fermes face aux promesses, concentration clients/financeurs et tenue des marges.",
+            modulation="Ce n'est pas une moyenne automatique : l'outil calcule une suggestion initiale à partir du profil, du NAF, du questionnaire et des preuves (majore si preuves absentes ou signaux de risque), puis l'auditeur module ou modère librement le curseur et rédige sa justification juste en dessous.",
             expanded=True,
         )
         dossier["preuves_validees"] = st.checkbox(
@@ -837,11 +839,11 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
         )
 
     with tab3:
-        repere_pedagogique(
-            titre="Exposition IA (%) & soutenabilité / falaise budgétaire",
-            objectif="Partir d'une estimation IA liée au secteur/questionnaire et moduler librement le curseur et son explication.",
-            mesure="Le niveau de stress / exposition IA (%) et, pour l'ESS, la présence d'une falaise budgétaire non couverte.",
-            vigilance="Vous pouvez modérer ou majorer le pourcentage et réécrire librement le commentaire associé.",
+        bloc_fiabilite_domaine(
+            titre="3. Exposition IA (%) & soutenabilité / falaise budgétaire ESS",
+            sources="Repères d'exposition sectorielle associés au code NAF, réponses d'entretien (Q-04, Q-07, Q-09) et documents financiers/conventionnels (échéances de subventions/conventions, part des ressources propres, besoins d'adaptation).",
+            criteres="Sensibilité de l'offre ou des processus à l'IA, coûts d'adaptation ou de montée en compétences, et — pour l'ESS — existence d'une falaise budgétaire non couverte à court terme.",
+            modulation="L'outil place une suggestion initiale selon le code NAF et l'entretien ; face à une contradiction entre le discours du dirigeant et la réalité sectorielle ou financière, la prudence guide le repère initial mais l'auditeur ajuste librement le curseur, coche ou non l'alerte ESS et explique son choix sous le curseur.",
             expanded=True,
         )
         sug_ia = suggestions["stress_ia_suggere"]
@@ -873,11 +875,11 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
             )
 
     with tab4:
-        repere_pedagogique(
-            titre="Alertes, points mineurs et suite",
-            objectif="Isoler les alertes bloquantes ou points secondaires afin qu'ils pèsent sur la conditionnalité du score à 65/100.",
-            mesure="Le nombre d'alertes bloquantes, le nombre de points mineurs et les conditions de suivi.",
-            vigilance="Toute alerte bloquante empêche un statut « Positif » même avec un score égal ou supérieur à 65/100.",
+        bloc_fiabilite_domaine(
+            titre="4. Alertes bloquantes, points mineurs & arbitrage",
+            sources="Écarts relevés entre le déclaratif de l'entretien, le repère sectoriel/marché et les pièces datées, ainsi que les points de vigilance juridiques, financiers ou opérationnels constatés en audit.",
+            criteres="Gravité et caractère bloquant d'un écart (rupture potentielle, preuve manquante, contradiction non levée, dépendance non sécurisée) versus point mineur ou amélioration progressive.",
+            modulation="Plutôt que d'être noyées dans une moyenne, les alertes bloquantes pénalisent directement le score ajusté et bloquent un statut « Positif » plein tant qu'elles ne sont pas levées ; l'auditeur classe chaque écart selon sa portée réelle.",
             expanded=True,
         )
         dossier["nb_alertes_bloquantes"] = st.number_input(
@@ -902,11 +904,11 @@ def render_vue_audit(dossier: Dict[str, Any]) -> None:
 
     with tab5:
         bilan = evaluer_dossier_complet(dossier)
-        repere_pedagogique(
-            titre="Décision face au seuil positif (65/100), risques, recommandations et note",
-            objectif="Présenter la position face au seuil de 65/100, les zones de risques, les recommandations et les conséquences en cas de non-suivi.",
-            mesure="Le score ajusté, les 4 conditions cumulatives, les risques, les recommandations et la note rédigée.",
-            vigilance="Vérifiez le texte de la note avant export : vous pouvez le modifier directement dans l'encadré ci-dessous.",
+        bloc_fiabilite_domaine(
+            titre="5. Synthèse face au seuil de 65/100, risques, recommandations et note",
+            sources="Consolidation du score ajusté, des 4 conditions cumulatives, des curseurs et justifications saisies par l'auditeur, des alertes et des commentaires de suivi.",
+            criteres="Atteinte du seuil de 65/100 et validation cumulative des conditions propres au dossier (`Positif`, `Positif sous condition`, `Vigilance / Non positif`, `Défavorable`), hiérarchie des risques et clarté des conséquences en cas de non-suivi.",
+            modulation="La décision et les recommandations découlent des règles explicites et des réglages de l'auditeur, qui conserve la liberté de modifier le texte de la note de synthèse avant export en Markdown ou Excel.",
             expanded=False,
         )
 
